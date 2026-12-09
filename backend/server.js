@@ -7,12 +7,24 @@ require("dotenv").config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// =====================================
+// MIDDLEWARE
+// =====================================
+
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "10kb" }));
 
 app.use(express.static(
     path.join(__dirname, "../frontend")
 ));
+
+// Request logging
+app.use((req, res, next) => {
+    console.log(
+        `[${new Date().toISOString()}] ${req.method} ${req.url}`
+    );
+    next();
+});
 
 // =====================================
 // HOME
@@ -32,12 +44,14 @@ app.get("/api/health", (req, res) => {
     res.json({
         success: true,
         project: "AquaShield AI",
-        message: "Backend is running successfully"
+        message: "Backend is running successfully",
+        uptime: Math.round(process.uptime()),
+        timestamp: new Date().toISOString()
     });
 });
 
 // =====================================
-// ESP32 SENSOR DATA STORAGE
+// SENSOR DATA STORAGE
 // =====================================
 
 let sensorData = {
@@ -52,51 +66,11 @@ let sensorData = {
 };
 
 // =====================================
-// ESP32 SENSOR DATA RECEIVE API
+// SENSOR RISK CALCULATION
 // =====================================
 
-app.post("/api/sensor", (req, res) => {
+function calculateSensorRisk(level, rain) {
 
-    const {
-        waterLevel,
-        rainIntensity,
-        temperature,
-        humidity
-    } = req.body;
-
-    const values = [
-        waterLevel,
-        rainIntensity,
-        temperature,
-        humidity
-    ];
-
-    // Validate sensor readings
-    if (
-        values.some(value =>
-            value === undefined ||
-            value === null ||
-            !Number.isFinite(Number(value))
-        ) ||
-        Number(waterLevel) < 0 ||
-        Number(waterLevel) > 200 ||
-        Number(rainIntensity) < 0 ||
-        Number(rainIntensity) > 100 ||
-        Number(humidity) < 0 ||
-        Number(humidity) > 100
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid sensor data"
-        });
-    }
-
-    const level = Number(waterLevel);
-    const rain = Number(rainIntensity);
-    const temp = Number(temperature);
-    const hum = Number(humidity);
-
-    // Calculate sensor-based risk
     let risk = "LOW";
     let alert = "NORMAL";
 
@@ -116,23 +90,103 @@ app.post("/api/sensor", (req, res) => {
         alert = "CAUTION";
     }
 
-    // Store latest readings
-    sensorData = {
-        waterLevel: level,
-        rainIntensity: rain,
-        temperature: temp,
-        humidity: hum,
-        risk: risk,
-        alert: alert,
-        lastUpdated: new Date().toISOString(),
-        source: "ESP32 Wokwi Simulation"
-    };
+    return { risk, alert };
+}
 
-    res.json({
-        success: true,
-        message: "Sensor data received successfully",
-        data: sensorData
-    });
+// =====================================
+// RECEIVE ESP32 SENSOR DATA
+// =====================================
+
+app.post("/api/sensor", (req, res) => {
+
+    console.log("\n========== ESP32 REQUEST ==========");
+    console.log("Received Data:", req.body);
+
+    try {
+
+        const {
+            waterLevel,
+            rainIntensity,
+            temperature,
+            humidity
+        } = req.body || {};
+
+        const values = [
+            waterLevel,
+            rainIntensity,
+            temperature,
+            humidity
+        ];
+
+        // Validate readings
+        if (
+            values.some(value =>
+                value === undefined ||
+                value === null ||
+                !Number.isFinite(Number(value))
+            ) ||
+            Number(waterLevel) < 0 ||
+            Number(waterLevel) > 200 ||
+            Number(rainIntensity) < 0 ||
+            Number(rainIntensity) > 100 ||
+            Number(humidity) < 0 ||
+            Number(humidity) > 100 ||
+            Number(temperature) < -50 ||
+            Number(temperature) > 100
+        ) {
+
+            console.log("ERROR: Invalid sensor data");
+
+            return res.status(400).json({
+                success: false,
+                message: "Invalid sensor data"
+            });
+        }
+
+        const level = Number(waterLevel);
+        const rain = Number(rainIntensity);
+        const temp = Number(temperature);
+        const hum = Number(humidity);
+
+        // Calculate risk
+        const result = calculateSensorRisk(level, rain);
+
+        // Store latest data
+        sensorData = {
+            waterLevel: level,
+            rainIntensity: rain,
+            temperature: temp,
+            humidity: hum,
+            risk: result.risk,
+            alert: result.alert,
+            lastUpdated: new Date().toISOString(),
+            source: "ESP32 Wokwi Simulation"
+        };
+
+        console.log("Sensor data saved successfully!");
+        console.log("Water Level:", level);
+        console.log("Rain:", rain);
+        console.log("Temperature:", temp);
+        console.log("Humidity:", hum);
+        console.log("Risk:", result.risk);
+        console.log("Alert:", result.alert);
+        console.log("===================================\n");
+
+        return res.status(200).json({
+            success: true,
+            message: "Sensor data received successfully",
+            data: sensorData
+        });
+
+    } catch (error) {
+
+        console.error("SENSOR API ERROR:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to process sensor data"
+        });
+    }
 });
 
 // =====================================
@@ -149,7 +203,7 @@ app.get("/api/sensor", (req, res) => {
 });
 
 // =====================================
-// FLOOD RISK ESTIMATION - WEATHER
+// WEATHER-BASED FLOOD RISK ESTIMATION
 // =====================================
 
 function calculateFloodRisk(weatherData) {
@@ -205,7 +259,7 @@ function calculateFloodRisk(weatherData) {
 }
 
 // =====================================
-// FETCH WEATHER
+// FETCH WEATHER DATA
 // =====================================
 
 async function getWeatherData(latitude, longitude) {
@@ -402,7 +456,7 @@ app.get("/api/weather", async (req, res) => {
 
         const risk = calculateFloodRisk(weatherData);
 
-        res.json({
+        return res.json({
 
             success: true,
             location,
@@ -428,11 +482,40 @@ app.get("/api/weather", async (req, res) => {
 
         console.error("Weather API Error:", error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Unable to fetch weather data. Please try again."
         });
     }
+});
+
+// =====================================
+// 404 HANDLER
+// =====================================
+
+app.use((req, res) => {
+    res.status(404).json({
+        success: false,
+        message: "API route not found"
+    });
+});
+
+// =====================================
+// GLOBAL ERROR HANDLER
+// =====================================
+
+app.use((error, req, res, next) => {
+
+    console.error("SERVER ERROR:", error.message);
+
+    if (res.headersSent) {
+        return next(error);
+    }
+
+    res.status(500).json({
+        success: false,
+        message: "Internal server error"
+    });
 });
 
 // =====================================
