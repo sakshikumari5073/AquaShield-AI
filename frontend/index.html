@@ -1,0 +1,839 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>AquaShield AI | Flood Intelligence</title>
+
+    <link rel="stylesheet" href="css/style.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+        <h2>🌊 AquaShield <span>AI</span></h2>
+
+        <p class="menu-title">MAIN MENU</p>
+
+        <a class="active" href="#">Dashboard</a>
+        <a href="#monitoring">Live Monitoring</a>
+        <a href="#weather">Weather Intelligence</a>
+        <a href="#analytics">Flood Risk Analysis</a>
+        <a href="#alertCenter">Alert Center</a>
+        <a href="#history">Historical Records</a>
+        <a href="#reports">Reports</a>
+
+        <div class="sidebar-bottom">
+            <p>Software Simulation</p>
+            <small>No hardware connected</small>
+        </div>
+
+    </aside>
+
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+
+        <!-- HEADER -->
+        <header>
+
+            <div>
+                <p class="eyebrow">FLOOD INTELLIGENCE PLATFORM</p>
+
+                <h1>Dashboard Overview</h1>
+
+                <p class="muted">
+                    Monitor weather conditions and simulated flood risk.
+                </p>
+            </div>
+
+            <div class="header-actions">
+
+                <button
+                    id="themeToggle"
+                    class="theme-btn"
+                    type="button"
+                    onclick="toggleDarkMode()">
+
+                    🌙 Dark Mode
+
+                </button>
+
+                <div class="status">● SYSTEM ONLINE</div>
+
+            </div>
+
+        </header>
+
+
+        <!-- WELCOME BANNER -->
+        <section class="welcome">
+
+            <div>
+
+                <p>WELCOME TO AQUASHIELD AI</p>
+
+                <h2>
+                    Smarter Flood Monitoring.<br>
+                    Safer Communities.
+                </h2>
+
+                <span>
+                    Weather intelligence and software-based flood risk assessment.
+                </span>
+
+            </div>
+
+            <div class="wave">〰️ 🌊</div>
+
+        </section>
+
+
+        <!-- WEATHER INTELLIGENCE -->
+        <section class="weather-section" id="weather">
+
+            <div class="weather-heading">
+
+                <div>
+
+                    <p class="eyebrow">REAL-TIME WEATHER DATA</p>
+
+                    <h2>Weather Intelligence</h2>
+
+                    <p class="muted">
+                        Current weather conditions and forecast
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- CITY SEARCH -->
+            <div class="weather-search">
+
+                <input
+                    type="text"
+                    id="cityInput"
+                    placeholder="Enter city name (e.g. Katihar)"
+                    autocomplete="off">
+
+                <button
+                    id="weatherSearchBtn"
+                    type="button"
+                    onclick="loadWeather()">
+
+                    Search Weather
+
+                </button>
+
+            </div>
+
+
+            <!-- GPS LOCATION -->
+            <div class="location-search">
+
+                <button
+                    type="button"
+                    id="currentLocationBtn"
+                    class="search-btn"
+                    onclick="loadCurrentLocation()">
+
+                    📍 Use My Current Location
+
+                </button>
+
+                <p
+                    id="locationStatus"
+                    class="weather-message"
+                    role="status"
+                    aria-live="polite">
+
+                    Use your device location to view local weather.
+
+                </p>
+
+            </div>
+
+
+            <div
+                id="weatherStatus"
+                class="weather-message"
+                role="status"
+                aria-live="polite">
+
+                Search a city to view weather information.
+
+            </div>
+
+
+            <!-- LOCATION INFORMATION -->
+            <div class="weather-location">
+
+                <h3 id="locationName">Search a city</h3>
+
+                <p>
+                    Weather:
+                    <strong id="weatherDescription">--</strong>
+                </p>
+
+                <p>
+                    Feels Like:
+                    <strong id="feelsLike">--°C</strong>
+                </p>
+
+                <p>
+                    Last Updated:
+                    <span id="weatherTime">--</span>
+                </p>
+
+            </div>
+
+
+            <!-- WEATHER CARDS -->
+            <div id="weatherData" class="weather-cards">
+
+                <div class="weather-card">
+                    <p>Temperature</p>
+                    <h2 id="temperature">--°C</h2>
+                </div>
+
+                <div class="weather-card">
+                    <p>Humidity</p>
+                    <h2 id="humidity">--%</h2>
+                </div>
+
+                <div class="weather-card">
+                    <p>Rainfall</p>
+                    <h2 id="rainfall">-- mm</h2>
+                </div>
+
+                <div class="weather-card">
+                    <p>Wind Speed</p>
+                    <h2 id="windSpeed">-- km/h</h2>
+                </div>
+
+            </div>
+
+
+            <!-- SEVEN DAY FORECAST -->
+            <div class="forecast-section">
+
+                <h3>7-Day Weather Forecast</h3>
+
+                <p class="muted">
+                    Daily temperature and rainfall forecast
+                </p>
+
+                <div
+                    id="forecastCards"
+                    class="forecast-cards">
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- DASHBOARD STATISTICS -->
+        <section class="stats" id="monitoring">
+
+            <div class="stat-card">
+
+                <p>MONITORED LOCATIONS</p>
+
+                <h2>08</h2>
+
+                <small>Demo locations</small>
+
+            </div>
+
+
+            <div class="stat-card" id="alerts">
+
+                <p>ACTIVE ALERTS</p>
+
+                <h2 id="activeAlertCount">0</h2>
+
+                <small>Weather-based notifications</small>
+
+            </div>
+
+
+            <div class="stat-card">
+
+                <p>RISK LEVEL</p>
+
+                <h2 id="riskLevel" class="medium">--</h2>
+
+                <h3 id="riskScore">--/100</h3>
+
+                <small id="riskAssessment">
+                    Illustrative weather-based estimate
+                </small>
+
+            </div>
+
+
+            <div class="stat-card">
+
+                <p>SYSTEM STATUS</p>
+
+                <h2 class="online">ONLINE</h2>
+
+                <small>Backend connection status</small>
+
+            </div>
+
+        </section>
+
+
+        <!-- ALERT CENTER -->
+        <section class="panel" id="alertCenter">
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <p class="eyebrow">SYSTEM NOTIFICATIONS</p>
+
+                    <h2>Alert Center</h2>
+
+                    <p class="muted">
+                        Weather-based informational notifications
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <div id="alertList">
+
+                <p class="muted">
+                    Waiting for weather data...
+                </p>
+
+            </div>
+
+
+            <p class="muted chart-note">
+
+                These are software-generated alerts,
+                not official emergency warnings.
+
+            </p>
+
+        </section>
+
+
+        <!-- FLOOD RISK ANALYTICS -->
+        <section class="panel analytics-panel" id="analytics">
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <p class="eyebrow">RISK MONITORING</p>
+
+                    <h2>Flood Risk Analytics</h2>
+
+                    <p class="muted">
+                        Illustrative demo data — not an official flood forecast
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- ANALYTICS CARDS -->
+            <div class="weather-cards">
+
+                <div class="weather-card">
+
+                    <p>Forecast Rainfall</p>
+
+                    <h2 id="riskRainfall">-- mm</h2>
+
+                </div>
+
+
+                <div class="weather-card">
+
+                    <p>Maximum Rain Probability</p>
+
+                    <h2 id="riskProbability">--%</h2>
+
+                </div>
+
+            </div>
+
+
+            <!-- ANALYTICS CHART -->
+            <div class="chart-container">
+
+                <canvas
+                    id="riskChart"
+                    role="img"
+                    aria-label="Seven day rainfall and rain probability chart">
+
+                    Your browser does not support canvas.
+
+                </canvas>
+
+            </div>
+
+
+            <p class="muted chart-note">
+
+                Chart displays forecast rainfall and rain probability.
+                Values are weather-model data, not actual water-level sensor readings.
+
+            </p>
+
+        </section>
+
+
+        <!-- HISTORICAL WEATHER RECORDS -->
+        <section class="panel" id="history">
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <p class="eyebrow">WEATHER DATA ARCHIVE</p>
+
+                    <h2>Historical Weather Records</h2>
+
+                    <p class="muted">
+                        Review previously recorded weather and risk assessments.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- HISTORY STATISTICS -->
+            <div class="stats history-stats">
+
+                <div class="stat-card">
+
+                    <p>TOTAL RECORDS</p>
+
+                    <h2 id="historyTotal">0</h2>
+
+                    <small>Saved weather records</small>
+
+                </div>
+
+
+                <div class="stat-card">
+
+                    <p>AVERAGE TEMPERATURE</p>
+
+                    <h2 id="historyTemperature">--</h2>
+
+                    <small>Recorded temperature</small>
+
+                </div>
+
+
+                <div class="stat-card">
+
+                    <p>AVERAGE RISK SCORE</p>
+
+                    <h2 id="historyRisk">--</h2>
+
+                    <small>Illustrative risk estimate</small>
+
+                </div>
+
+            </div>
+
+
+            <!-- HISTORICAL RISK TREND CHART -->
+            <div class="panel history-trend-panel">
+
+                <div class="panel-heading">
+
+                    <div>
+
+                        <p class="eyebrow">HISTORICAL ANALYTICS</p>
+
+                        <h2>Historical Risk Trend</h2>
+
+                        <p class="muted">
+                            Track saved weather-based risk scores over time.
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+                <div class="history-chart-container">
+
+                    <canvas
+                        id="historyRiskChart"
+                        role="img"
+                        aria-label="Historical weather risk score trend">
+
+                    </canvas>
+
+                </div>
+
+
+                <p class="muted chart-note">
+
+                    This chart displays saved illustrative weather-based estimates,
+                    not actual flood measurements.
+
+                </p>
+
+            </div>
+
+
+            <!-- HISTORY ACTIONS -->
+            <div class="report-generator">
+
+                <div>
+
+                    <h3>Weather History Archive</h3>
+
+                    <p class="muted">
+                        Download or manage previously saved weather records.
+                    </p>
+
+                </div>
+
+
+                <div class="report-actions">
+
+                    <button
+                        type="button"
+                        class="search-btn"
+                        id="exportHistoryBtn">
+
+                        ⬇ Download History CSV
+
+                    </button>
+
+
+                    <button
+                        type="button"
+                        class="search-btn"
+                        id="clearHistoryBtn">
+
+                        🗑 Clear History
+
+                    </button>
+
+                </div>
+
+            </div>
+
+
+            <!-- HISTORY STATUS -->
+            <div
+                id="historyStatus"
+                class="report-status"
+                role="status"
+                aria-live="polite">
+
+                Waiting for historical records.
+
+            </div>
+
+
+            <!-- HISTORY TABLE -->
+            <div class="history-table-wrapper">
+
+                <table class="history-table">
+
+                    <thead>
+
+                        <tr>
+
+                            <th>Date & Time</th>
+
+                            <th>Location</th>
+
+                            <th>Temperature</th>
+
+                            <th>Humidity</th>
+
+                            <th>Rainfall</th>
+
+                            <th>Risk Score</th>
+
+                            <th>Risk Level</th>
+
+                        </tr>
+
+                    </thead>
+
+
+                    <tbody id="historyTableBody">
+
+                        <tr>
+
+                            <td colspan="7">
+                                No historical records available.
+                            </td>
+
+                        </tr>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+
+            <p class="muted chart-note">
+
+                Historical records are saved in this browser's local storage.
+                They represent weather API snapshots and illustrative software
+                risk estimates, not actual sensor readings or official flood records.
+
+            </p>
+
+        </section>
+
+
+        <!-- REPORTS DASHBOARD -->
+        <section class="panel reports-panel" id="reports">
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <p class="eyebrow">REPORT MANAGEMENT</p>
+
+                    <h2>Reports Dashboard</h2>
+
+                    <p class="muted">
+                        Generate and review weather-based flood risk reports.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- REPORT STATISTICS -->
+            <div class="stats report-stats">
+
+                <div class="stat-card">
+
+                    <p>TOTAL REPORTS</p>
+
+                    <h2 id="totalReports">0</h2>
+
+                    <small>Generated this session</small>
+
+                </div>
+
+
+                <div class="stat-card">
+
+                    <p>LATEST RISK LEVEL</p>
+
+                    <h2 id="reportRiskLevel">--</h2>
+
+                    <small>Weather-based estimate</small>
+
+                </div>
+
+
+                <div class="stat-card">
+
+                    <p>FORECAST RAINFALL</p>
+
+                    <h2 id="reportRainfall">--</h2>
+
+                    <small>Next 7 days</small>
+
+                </div>
+
+            </div>
+
+
+            <!-- GENERATE REPORT -->
+            <div class="report-generator">
+
+                <div>
+
+                    <h3>Generate New Report</h3>
+
+                    <p class="muted">
+
+                        Create a report using the latest weather data
+                        and illustrative flood risk assessment.
+
+                    </p>
+
+                </div>
+
+
+                <button
+                    type="button"
+                    class="search-btn"
+                    id="generateReportBtn"
+                    onclick="generateReport()">
+
+                    📄 Generate Report
+
+                </button>
+
+            </div>
+
+
+            <div
+                id="reportStatus"
+                class="report-status"
+                role="status"
+                aria-live="polite">
+
+                No report generated yet.
+
+            </div>
+
+
+            <!-- REPORT PREVIEW -->
+            <div id="reportPreview" class="report-preview">
+
+                <div class="empty-report">
+
+                    <h3>📊 No Reports Available</h3>
+
+                    <p>
+                        Generate your first weather and flood risk report.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- DOWNLOAD REPORT -->
+            <div class="report-actions">
+
+                <button
+                    type="button"
+                    id="downloadReportBtn"
+                    class="search-btn"
+                    onclick="downloadReport()"
+                    disabled>
+
+                    ⬇ Download CSV Report
+
+                </button>
+
+            </div>
+
+
+            <p class="muted chart-note">
+
+                Reports contain illustrative software estimates.
+                They are not official flood forecasts or actual sensor readings.
+
+            </p>
+
+        </section>
+
+
+        <!-- MONITORING SUMMARY -->
+        <section class="panel" id="monitoring-summary">
+
+            <h2>Monitoring Summary</h2>
+
+
+            <div class="summary-item">
+
+                <span>Weather monitoring</span>
+
+                <strong id="monitoringStatus">Waiting</strong>
+
+            </div>
+
+
+            <div class="summary-item">
+
+                <span>Risk assessment</span>
+
+                <strong id="monitoringRisk">--</strong>
+
+            </div>
+
+
+            <div class="summary-item">
+
+                <span>Temperature</span>
+
+                <strong id="monitoringTemperature">--</strong>
+
+            </div>
+
+
+            <div class="summary-item">
+
+                <span>Rainfall</span>
+
+                <strong id="monitoringRainfall">--</strong>
+
+            </div>
+
+
+            <div class="summary-item">
+
+                <span>Humidity</span>
+
+                <strong id="monitoringHumidity">--</strong>
+
+            </div>
+
+
+            <div class="summary-item">
+
+                <span>Hardware sensors</span>
+
+                <strong>Not connected</strong>
+
+            </div>
+
+        </section>
+
+
+        <!-- FOOTER -->
+        <footer>
+
+            AquaShield AI © 2026 |
+            Software-Based Flood Intelligence Platform
+
+            <p>
+                Risk estimates are illustrative and are not official flood warnings.
+            </p>
+
+        </footer>
+
+
+    </main>
+
+
+    <!-- JAVASCRIPT -->
+    <script src="js/app.js"></script>
+
+</body>
+
+</html>

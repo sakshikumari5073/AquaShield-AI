@@ -1,0 +1,1472 @@
+
+// ==========================================
+// AQUASHIELD AI - COMPLETE FRONTEND APPLICATION
+// ==========================================
+
+// GLOBAL VARIABLES
+let currentWeatherData = null;
+let riskChart = null;
+let historyRiskChart = null;
+let latestReport = null;
+let totalReports = 0;
+
+const $ = id => document.getElementById(id);
+
+// HISTORY SETTINGS
+const HISTORY_STORAGE_KEY = "aquashield_weather_history_v1";
+const MAX_HISTORY_RECORDS = 100;
+
+
+// ==========================================
+// COMMON FUNCTIONS
+// ==========================================
+
+function setText(id, value) {
+    const element = $(id);
+
+    if (element) {
+        element.textContent = value ?? "--";
+    }
+}
+
+function showStatus(id, message) {
+    setText(id, message);
+}
+
+function formatNumber(value, decimals = 1) {
+    const number = Number(value);
+
+    return Number.isFinite(number)
+        ? number.toFixed(decimals)
+        : "--";
+}
+
+async function getJSON(url) {
+    const response = await fetch(url);
+
+    let data;
+
+    try {
+        data = await response.json();
+    } catch {
+        throw new Error("Invalid response received from server.");
+    }
+
+    if (!response.ok || !data.success) {
+        throw new Error(
+            data.message || `Request failed (${response.status})`
+        );
+    }
+
+    return data;
+}
+
+
+// ==========================================
+// WEATHER DESCRIPTION
+// ==========================================
+
+function getWeatherDescription(code) {
+    const descriptions = {
+        0: "Clear Sky",
+        1: "Mainly Clear",
+        2: "Partly Cloudy",
+        3: "Overcast",
+        45: "Fog",
+        48: "Depositing Rime Fog",
+        51: "Light Drizzle",
+        53: "Moderate Drizzle",
+        55: "Dense Drizzle",
+        61: "Light Rain",
+        63: "Moderate Rain",
+        65: "Heavy Rain",
+        71: "Light Snow",
+        73: "Moderate Snow",
+        75: "Heavy Snow",
+        80: "Rain Showers",
+        81: "Moderate Rain Showers",
+        82: "Heavy Rain Showers",
+        95: "Thunderstorm",
+        96: "Thunderstorm with Hail",
+        99: "Heavy Thunderstorm"
+    };
+
+    return descriptions[code] || "Weather information unavailable";
+}
+
+function formatDate(dateString) {
+    if (!dateString) return "--";
+
+    return new Date(dateString + "T00:00:00")
+        .toLocaleDateString("en-IN", {
+            weekday: "short",
+            day: "numeric",
+            month: "short"
+        });
+}
+
+
+// ==========================================
+// 1. CITY WEATHER SEARCH
+// ==========================================
+
+async function loadWeather() {
+    const cityInput = $("cityInput");
+    const city = cityInput ? cityInput.value.trim() : "";
+
+    if (!city) {
+        showStatus("weatherStatus", "Please enter a city name.");
+        return;
+    }
+
+    const button = $("weatherSearchBtn");
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Loading...";
+    }
+
+    showStatus("weatherStatus", "Fetching weather information...");
+
+    try {
+        const data = await getJSON(
+            `/api/weather?city=${encodeURIComponent(city)}`
+        );
+
+        updateDashboard(data);
+
+        showStatus(
+            "weatherStatus",
+            "Weather data updated successfully."
+        );
+
+        showStatus(
+            "locationStatus",
+            "Location loaded using city search."
+        );
+
+    } catch (error) {
+        console.error("Weather Search Error:", error);
+
+        showStatus(
+            "weatherStatus",
+            error.message || "Unable to load weather."
+        );
+
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Search Weather";
+        }
+    }
+}
+
+
+// ==========================================
+// 2. GPS LOCATION
+// ==========================================
+
+function loadCurrentLocation() {
+    if (!navigator.geolocation) {
+        showStatus(
+            "locationStatus",
+            "Geolocation is not supported by this browser."
+        );
+        return;
+    }
+
+    const button = $("currentLocationBtn");
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Detecting Location...";
+    }
+
+    showStatus("locationStatus", "Detecting your location...");
+
+    navigator.geolocation.getCurrentPosition(
+
+        async position => {
+            const lat = position.coords.latitude;
+            const lon = position.coords.longitude;
+
+            try {
+                const data = await getJSON(
+                    `/api/weather?lat=${lat}&lon=${lon}`
+                );
+
+                updateDashboard(data);
+
+                showStatus(
+                    "locationStatus",
+                    "Your location weather was loaded successfully."
+                );
+
+                showStatus(
+                    "weatherStatus",
+                    "Weather data updated successfully."
+                );
+
+            } catch (error) {
+                console.error("GPS Weather Error:", error);
+
+                showStatus(
+                    "locationStatus",
+                    error.message || "Unable to fetch location weather."
+                );
+
+            } finally {
+                if (button) {
+                    button.disabled = false;
+                    button.textContent = "📍 Use My Current Location";
+                }
+            }
+        },
+
+        error => {
+            let message = "Unable to access your location.";
+
+            if (error.code === 1) {
+                message = "Location permission was denied.";
+            } else if (error.code === 2) {
+                message = "Your location is unavailable.";
+            } else if (error.code === 3) {
+                message = "Location request timed out.";
+            }
+
+            showStatus("locationStatus", message);
+
+            if (button) {
+                button.disabled = false;
+                button.textContent = "📍 Use My Current Location";
+            }
+        },
+
+        {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 300000
+        }
+    );
+}
+
+
+// ==========================================
+// 3. UPDATE COMPLETE DASHBOARD
+// ==========================================
+
+function updateDashboard(data) {
+    if (!data || !data.current || !data.risk || !data.location) {
+        console.error("Incomplete dashboard data:", data);
+
+        showStatus(
+            "weatherStatus",
+            "Incomplete weather data received."
+        );
+
+        return;
+    }
+
+    currentWeatherData = data;
+
+    const current = data.current;
+    const risk = data.risk;
+
+    // LOCATION
+    setText(
+        "locationName",
+        `${data.location.city}, ${data.location.country}`
+    );
+
+    // WEATHER DESCRIPTION
+    setText(
+        "weatherDescription",
+        getWeatherDescription(Number(current.weather_code))
+    );
+
+    // WEATHER CARDS
+    setText(
+        "temperature",
+        `${formatNumber(current.temperature)} °C`
+    );
+
+    setText(
+        "feelsLike",
+        `${formatNumber(current.feels_like)} °C`
+    );
+
+    setText("humidity", `${current.humidity}%`);
+
+    setText(
+        "rainfall",
+        `${formatNumber(current.precipitation)} mm`
+    );
+
+    setText(
+        "windSpeed",
+        `${formatNumber(current.wind_speed)} km/h`
+    );
+
+    setText(
+        "weatherTime",
+        current.time
+            ? new Date(current.time).toLocaleString("en-IN")
+            : "--"
+    );
+
+    // FLOOD RISK
+    setText("riskLevel", risk.level);
+    setText("riskScore", `${risk.score}/100`);
+    setText("riskAssessment", risk.assessment_type);
+
+    const riskElement = $("riskLevel");
+
+    if (riskElement) {
+        riskElement.classList.remove("low", "medium", "high");
+
+        riskElement.classList.add(
+            String(risk.level).toLowerCase()
+        );
+    }
+
+    // ANALYTICS
+    setText(
+        "riskRainfall",
+        `${formatNumber(risk.forecast_rainfall)} mm`
+    );
+
+    setText(
+        "riskProbability",
+        `${risk.maximum_rain_probability}%`
+    );
+
+    // UPDATE OTHER SECTIONS
+    updateForecast(data.forecast);
+    updateRiskChart(data.forecast);
+    updateMonitoring(data);
+    updateAlertCenter(data);
+    updateReportSummary(data);
+
+    // SAVE AUTOMATIC HISTORY RECORD
+    saveWeatherHistory(data);
+
+    // INVALIDATE OLD REPORT AFTER NEW WEATHER DATA ARRIVES
+    latestReport = null;
+
+    const downloadButton = $("downloadReportBtn");
+
+    if (downloadButton) {
+        downloadButton.disabled = true;
+    }
+
+    showStatus(
+        "reportStatus",
+        "Weather updated. Generate a new report to download the latest data."
+    );
+
+    const preview = $("reportPreview");
+
+    if (preview) {
+        preview.innerHTML = `
+            <div class="empty-report">
+                <h3>📊 No Reports Available</h3>
+                <p>Generate a new report using the latest weather data.</p>
+            </div>
+        `;
+    }
+}
+
+
+// ==========================================
+// 4. SEVEN DAY WEATHER FORECAST
+// ==========================================
+
+function updateForecast(forecast) {
+    const container = $("forecastCards");
+
+    if (!container || !forecast || !forecast.time) {
+        return;
+    }
+
+    container.innerHTML = "";
+
+    forecast.time.forEach((date, index) => {
+        const rainfall = forecast.precipitation_sum?.[index] ?? 0;
+
+        const probability =
+            forecast.precipitation_probability_max?.[index] ?? 0;
+
+        const maxTemp =
+            forecast.temperature_2m_max?.[index] ?? "--";
+
+        const minTemp =
+            forecast.temperature_2m_min?.[index] ?? "--";
+
+        const card = document.createElement("div");
+        card.className = "forecast-card";
+
+        const heading = document.createElement("h4");
+        heading.textContent = formatDate(date);
+
+        const temperature = document.createElement("p");
+        temperature.textContent = `${maxTemp}° / ${minTemp}°C`;
+
+        const rain = document.createElement("p");
+        rain.textContent = `Rainfall: ${rainfall} mm`;
+
+        const chance = document.createElement("p");
+        chance.textContent = `Rain chance: ${probability}%`;
+
+        card.append(
+            heading,
+            temperature,
+            rain,
+            chance
+        );
+
+        container.appendChild(card);
+    });
+}
+
+
+// ==========================================
+// 5. FLOOD RISK ANALYTICS CHART
+// ==========================================
+
+function updateRiskChart(forecast) {
+    const canvas = $("riskChart");
+
+    if (!canvas || typeof Chart === "undefined") {
+        console.warn("Chart.js is not available.");
+        return;
+    }
+
+    if (!forecast || !forecast.time) {
+        return;
+    }
+
+    const labels = forecast.time.map(formatDate);
+
+    const rainfall = forecast.precipitation_sum || [];
+
+    const probabilities =
+        forecast.precipitation_probability_max || [];
+
+    if (riskChart) {
+        riskChart.destroy();
+        riskChart = null;
+    }
+
+    riskChart = new Chart(canvas, {
+        type: "line",
+
+        data: {
+            labels,
+
+            datasets: [
+                {
+                    label: "Rainfall (mm)",
+                    data: rainfall,
+                    borderWidth: 3,
+                    tension: 0.35,
+                    yAxisID: "rainAxis"
+                },
+
+                {
+                    label: "Rain Probability (%)",
+                    data: probabilities,
+                    borderWidth: 2,
+                    borderDash: [5, 5],
+                    tension: 0.35,
+                    yAxisID: "probabilityAxis"
+                }
+            ]
+        },
+
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+
+            interaction: {
+                mode: "index",
+                intersect: false
+            },
+
+            plugins: {
+                legend: {
+                    display: true
+                }
+            },
+
+            scales: {
+                rainAxis: {
+                    type: "linear",
+                    position: "left",
+                    beginAtZero: true,
+
+                    title: {
+                        display: true,
+                        text: "Rainfall (mm)"
+                    }
+                },
+
+                probabilityAxis: {
+                    type: "linear",
+                    position: "right",
+                    beginAtZero: true,
+                    max: 100,
+
+                    title: {
+                        display: true,
+                        text: "Rain Probability (%)"
+                    },
+
+                    grid: {
+                        drawOnChartArea: false
+                    }
+                }
+            }
+        }
+    });
+}
+
+
+// ==========================================
+// 6. MONITORING SUMMARY
+// ==========================================
+
+function updateMonitoring(data) {
+    setText("monitoringStatus", "Connected");
+
+    setText("monitoringRisk", data.risk.level);
+
+    setText(
+        "monitoringTemperature",
+        `${formatNumber(data.current.temperature)} °C`
+    );
+
+    setText(
+        "monitoringRainfall",
+        `${formatNumber(data.current.precipitation)} mm`
+    );
+
+    setText(
+        "monitoringHumidity",
+        `${data.current.humidity}%`
+    );
+}
+
+
+// ==========================================
+// 7. ALERT CENTER
+// ==========================================
+
+function updateAlertCenter(data) {
+    const list = $("alertList");
+
+    if (!list) return;
+
+    const alerts = [];
+    const risk = data.risk;
+
+    if (risk.level === "HIGH") {
+        alerts.push({
+            title: "High Estimated Weather Risk",
+            message:
+                "The illustrative weather-based score is high. Check local official advisories."
+        });
+
+    } else if (risk.level === "MEDIUM") {
+        alerts.push({
+            title: "Moderate Estimated Weather Risk",
+            message:
+                "Continue monitoring changing weather conditions."
+        });
+
+    } else {
+        alerts.push({
+            title: "Low Estimated Weather Risk",
+            message:
+                "The current software estimate indicates a low risk level."
+        });
+    }
+
+    if (Number(data.current.precipitation) > 0) {
+        alerts.push({
+            title: "Precipitation Detected",
+            message:
+                `${data.current.precipitation} mm precipitation is currently reported.`
+        });
+    }
+
+    list.innerHTML = "";
+
+    alerts.forEach(alert => {
+        const item = document.createElement("div");
+        item.className = "alert-item";
+
+        const heading = document.createElement("h3");
+        heading.textContent = alert.title;
+
+        const paragraph = document.createElement("p");
+        paragraph.textContent = alert.message;
+
+        item.append(heading, paragraph);
+
+        list.appendChild(item);
+    });
+
+    setText("activeAlertCount", String(alerts.length));
+}
+
+
+// ==========================================
+// 8. REPORT SUMMARY
+// ==========================================
+
+function updateReportSummary(data) {
+    setText("totalReports", String(totalReports));
+
+    setText("reportRiskLevel", data.risk.level);
+
+    setText(
+        "reportRainfall",
+        `${formatNumber(data.risk.forecast_rainfall)} mm`
+    );
+}
+
+
+// ==========================================
+// 9. HISTORICAL WEATHER RECORDS
+// ==========================================
+
+// READ SAVED HISTORY
+function getWeatherHistory() {
+    try {
+        const savedHistory = localStorage.getItem(
+            HISTORY_STORAGE_KEY
+        );
+
+        if (!savedHistory) {
+            return [];
+        }
+
+        const records = JSON.parse(savedHistory);
+
+        return Array.isArray(records) ? records : [];
+
+    } catch (error) {
+        console.error("History Read Error:", error);
+        return [];
+    }
+}
+
+
+// SAVE HISTORY TO BROWSER
+function storeWeatherHistory(records) {
+    try {
+        localStorage.setItem(
+            HISTORY_STORAGE_KEY,
+            JSON.stringify(records)
+        );
+
+        return true;
+
+    } catch (error) {
+        console.error("History Storage Error:", error);
+
+        showStatus(
+            "historyStatus",
+            "Unable to save history. Browser storage may be full or unavailable."
+        );
+
+        return false;
+    }
+}
+
+
+// SAVE ONE WEATHER RECORD
+function saveWeatherHistory(data) {
+    if (!data || !data.current || !data.risk || !data.location) {
+        return;
+    }
+
+    const record = {
+        id: Date.now(),
+
+        savedAt: new Date().toISOString(),
+
+        location:
+            `${data.location.city}, ${data.location.country}`,
+
+        temperature: Number(data.current.temperature),
+
+        humidity: Number(data.current.humidity),
+
+        rainfall: Number(data.current.precipitation),
+
+        windSpeed: Number(data.current.wind_speed),
+
+        riskScore: Number(data.risk.score),
+
+        riskLevel: String(data.risk.level),
+
+        forecastRainfall:
+            Number(data.risk.forecast_rainfall),
+
+        rainProbability:
+            Number(data.risk.maximum_rain_probability),
+
+        dataSource: data.source || "Open-Meteo"
+    };
+
+    const history = getWeatherHistory();
+
+    history.unshift(record);
+
+    const limitedHistory = history.slice(
+        0,
+        MAX_HISTORY_RECORDS
+    );
+
+    if (storeWeatherHistory(limitedHistory)) {
+        renderWeatherHistory();
+
+        showStatus(
+            "historyStatus",
+            "New weather record saved successfully."
+        );
+    }
+}
+
+
+// ==========================================
+// 10. HISTORICAL RISK TREND CHART
+// ==========================================
+
+function renderHistoryTrendChart() {
+    const canvas = $("historyRiskChart");
+
+    if (!canvas || typeof Chart === "undefined") {
+        return;
+    }
+
+    const records = getWeatherHistory().slice().reverse();
+
+    // DESTROY OLD CHART BEFORE CREATING A NEW ONE
+    if (historyRiskChart) {
+        historyRiskChart.destroy();
+        historyRiskChart = null;
+    }
+
+    // NO RECORDS = NO CHART
+    if (records.length === 0) {
+        return;
+    }
+
+    const labels = records.map(record => {
+        const date = new Date(record.savedAt);
+
+        if (Number.isNaN(date.getTime())) {
+            return "Unknown date";
+        }
+
+        return date.toLocaleString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit"
+        });
+    });
+
+    const scores = records.map(record => {
+        const score = Number(record.riskScore);
+
+        return Number.isFinite(score) ? score : 0;
+    });
+
+    historyRiskChart = new Chart(canvas, {
+        type: "line",
+
+        data: {
+            labels: labels,
+
+            datasets: [{
+                label: "Estimated Risk Score",
+
+                data: scores,
+
+                borderColor: "#167bc1",
+
+                backgroundColor: "rgba(22, 123, 193, 0.12)",
+
+                borderWidth: 3,
+
+                fill: true,
+
+                tension: 0.35,
+
+                pointRadius: 4,
+
+                pointHoverRadius: 7,
+
+                pointBackgroundColor: "#167bc1",
+
+                pointBorderColor: "#ffffff",
+
+                pointBorderWidth: 2
+            }]
+        },
+
+        options: {
+            responsive: true,
+
+            maintainAspectRatio: false,
+
+            interaction: {
+                intersect: false,
+                mode: "index"
+            },
+
+            plugins: {
+                legend: {
+                    display: true
+                },
+
+                tooltip: {
+                    callbacks: {
+                        label: context => {
+                            return `Risk Score: ${context.parsed.y}/100`;
+                        }
+                    }
+                }
+            },
+
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    min: 0,
+                    max: 100,
+
+                    title: {
+                        display: true,
+                        text: "Risk Score (0–100)"
+                    }
+                },
+
+                x: {
+                    title: {
+                        display: true,
+                        text: "Record Date & Time"
+                    }
+                }
+            }
+        }
+    });
+}
+
+
+// ==========================================
+// 11. RENDER HISTORY TABLE AND STATISTICS
+// ==========================================
+
+function renderWeatherHistory() {
+    const history = getWeatherHistory();
+
+    const tableBody = $("historyTableBody");
+
+    setText("historyTotal", String(history.length));
+
+    // EMPTY HISTORY
+    if (history.length === 0) {
+        setText("historyTemperature", "--");
+        setText("historyRisk", "--");
+
+        if (tableBody) {
+            tableBody.innerHTML = "";
+
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+
+            cell.colSpan = 7;
+            cell.textContent = "No historical records available.";
+
+            row.appendChild(cell);
+            tableBody.appendChild(row);
+        }
+
+        renderHistoryTrendChart();
+
+        return;
+    }
+
+    // CALCULATE AVERAGES
+    const validTemperatures = history
+        .map(record => Number(record.temperature))
+        .filter(Number.isFinite);
+
+    const validRiskScores = history
+        .map(record => Number(record.riskScore))
+        .filter(Number.isFinite);
+
+    const averageTemperature =
+        validTemperatures.length
+            ? validTemperatures.reduce(
+                (sum, value) => sum + value, 0
+            ) / validTemperatures.length
+            : null;
+
+    const averageRisk =
+        validRiskScores.length
+            ? validRiskScores.reduce(
+                (sum, value) => sum + value, 0
+            ) / validRiskScores.length
+            : null;
+
+    setText(
+        "historyTemperature",
+        averageTemperature === null
+            ? "--"
+            : `${averageTemperature.toFixed(1)} °C`
+    );
+
+    setText(
+        "historyRisk",
+        averageRisk === null
+            ? "--"
+            : `${averageRisk.toFixed(1)}/100`
+    );
+
+    // UPDATE HISTORY CHART
+    renderHistoryTrendChart();
+
+    // RENDER TABLE
+    if (!tableBody) return;
+
+    tableBody.innerHTML = "";
+
+    history.forEach(record => {
+        const row = document.createElement("tr");
+
+        const date = new Date(record.savedAt);
+
+        const values = [
+            Number.isNaN(date.getTime())
+                ? "--"
+                : date.toLocaleString("en-IN"),
+
+            record.location || "--",
+
+            `${formatNumber(record.temperature)} °C`,
+
+            `${formatNumber(record.humidity)}%`,
+
+            `${formatNumber(record.rainfall)} mm`,
+
+            `${formatNumber(record.riskScore, 0)}/100`,
+
+            record.riskLevel || "--"
+        ];
+
+        values.forEach((value, index) => {
+            const cell = document.createElement("td");
+
+            cell.textContent = String(value);
+
+            if (index === 6) {
+                const level = String(
+                    record.riskLevel || ""
+                ).toLowerCase();
+
+                if (["low", "medium", "high"].includes(level)) {
+                    cell.classList.add(level);
+                }
+            }
+
+            row.appendChild(cell);
+        });
+
+        tableBody.appendChild(row);
+    });
+}
+
+
+// ==========================================
+// 12. DOWNLOAD HISTORY CSV
+// ==========================================
+
+function exportWeatherHistory() {
+    const history = getWeatherHistory();
+
+    if (history.length === 0) {
+        showStatus(
+            "historyStatus",
+            "No history records available to download."
+        );
+
+        return;
+    }
+
+    const rows = [
+        ["AQUASHIELD AI - HISTORICAL WEATHER RECORDS"],
+
+        [
+            "Date & Time",
+            "Location",
+            "Temperature (C)",
+            "Humidity (%)",
+            "Rainfall (mm)",
+            "Wind Speed (km/h)",
+            "Risk Score",
+            "Risk Level",
+            "Forecast Rainfall (mm)",
+            "Maximum Rain Probability (%)",
+            "Data Source"
+        ]
+    ];
+
+    history.forEach(record => {
+        rows.push([
+            new Date(record.savedAt).toLocaleString("en-IN"),
+            record.location,
+            record.temperature,
+            record.humidity,
+            record.rainfall,
+            record.windSpeed,
+            record.riskScore,
+            record.riskLevel,
+            record.forecastRainfall,
+            record.rainProbability,
+            record.dataSource
+        ]);
+    });
+
+    const csv = rows.map(row => {
+        return row.map(value => {
+            return `"${String(value ?? "").replace(/"/g, '""')}"`;
+        }).join(",");
+    }).join("\r\n");
+
+    const blob = new Blob(
+        ["\uFEFF" + csv],
+        {
+            type: "text/csv;charset=utf-8;"
+        }
+    );
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+
+    link.download =
+        `AquaShield_History_${new Date().toISOString().slice(0, 10)}.csv`;
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    showStatus(
+        "historyStatus",
+        "Historical weather CSV downloaded successfully."
+    );
+}
+
+
+// ==========================================
+// 13. CLEAR HISTORY
+// ==========================================
+
+function clearWeatherHistory() {
+    const history = getWeatherHistory();
+
+    if (history.length === 0) {
+        showStatus(
+            "historyStatus",
+            "There are no records to clear."
+        );
+
+        return;
+    }
+
+    const confirmed = window.confirm(
+        "Are you sure you want to delete all historical weather records?"
+    );
+
+    if (!confirmed) {
+        return;
+    }
+
+    try {
+        localStorage.removeItem(HISTORY_STORAGE_KEY);
+
+        renderWeatherHistory();
+
+        showStatus(
+            "historyStatus",
+            "All historical weather records have been cleared."
+        );
+
+    } catch (error) {
+        console.error("Clear History Error:", error);
+
+        showStatus(
+            "historyStatus",
+            "Unable to clear history."
+        );
+    }
+}
+
+
+// ==========================================
+// 14. RISK SCORE EXPLANATION
+// ==========================================
+
+function getRiskExplanation(score) {
+    const numericScore = Number(score);
+
+    if (numericScore >= 60) {
+        return "HIGH: Illustrative score is 60 or above.";
+    }
+
+    if (numericScore >= 30) {
+        return "MEDIUM: Illustrative score is between 30 and 59.";
+    }
+
+    return "LOW: Illustrative score is below 30.";
+}
+
+
+// ==========================================
+// 15. GENERATE PROFESSIONAL REPORT
+// ==========================================
+
+function generateReport() {
+    if (!currentWeatherData) {
+        showStatus(
+            "reportStatus",
+            "Please search a city or load GPS weather first."
+        );
+
+        return;
+    }
+
+    const data = currentWeatherData;
+    const now = new Date();
+
+    const reportID =
+        "ASAI-" +
+        now.getFullYear() +
+        String(now.getMonth() + 1).padStart(2, "0") +
+        String(now.getDate()).padStart(2, "0") +
+        "-" +
+        now.getTime();
+
+    latestReport = {
+        project: "AquaShield AI",
+
+        reportID,
+
+        generatedAt: now.toLocaleString("en-IN"),
+
+        location:
+            `${data.location.city}, ${data.location.country}`,
+
+        dataSource: data.source || "Open-Meteo",
+
+        temperature: data.current.temperature,
+
+        humidity: data.current.humidity,
+
+        currentRainfall: data.current.precipitation,
+
+        windSpeed: data.current.wind_speed,
+
+        riskScore: data.risk.score,
+
+        riskLevel: data.risk.level,
+
+        riskExplanation:
+            getRiskExplanation(data.risk.score),
+
+        forecastRainfall:
+            data.risk.forecast_rainfall,
+
+        rainProbability:
+            data.risk.maximum_rain_probability,
+
+        assessment:
+            data.risk.assessment_type,
+
+        officialWarning: "No",
+
+        disclaimer:
+            "Illustrative software estimate only. Not an official flood forecast, emergency warning, or actual sensor measurement."
+    };
+
+    totalReports++;
+
+    const report = latestReport;
+    const preview = $("reportPreview");
+
+    if (preview) {
+        preview.innerHTML = "";
+
+        const heading = document.createElement("h3");
+
+        heading.textContent =
+            "🌊 AquaShield AI Weather Report";
+
+        preview.appendChild(heading);
+
+        const details = [
+            ["Project", report.project],
+            ["Report ID", report.reportID],
+            ["Generated At", report.generatedAt],
+            ["Location", report.location],
+            ["Weather Data Source", report.dataSource],
+
+            ["Temperature", `${report.temperature} °C`],
+            ["Humidity", `${report.humidity}%`],
+            ["Current Rainfall", `${report.currentRainfall} mm`],
+            ["Wind Speed", `${report.windSpeed} km/h`],
+
+            ["Estimated Risk Score", `${report.riskScore}/100`],
+            ["Estimated Risk Level", report.riskLevel],
+            ["Risk Explanation", report.riskExplanation],
+
+            ["7-Day Forecast Rainfall", `${report.forecastRainfall} mm`],
+            ["Maximum Rain Probability", `${report.rainProbability}%`],
+
+            ["Assessment Type", report.assessment],
+            ["Official Warning", report.officialWarning]
+        ];
+
+        details.forEach(([label, value]) => {
+            const paragraph = document.createElement("p");
+
+            const strong = document.createElement("strong");
+
+            strong.textContent = `${label}: `;
+
+            paragraph.appendChild(strong);
+
+            paragraph.appendChild(
+                document.createTextNode(String(value))
+            );
+
+            preview.appendChild(paragraph);
+        });
+
+        const disclaimer = document.createElement("p");
+
+        disclaimer.textContent =
+            `Disclaimer: ${report.disclaimer}`;
+
+        preview.appendChild(disclaimer);
+    }
+
+    const downloadButton = $("downloadReportBtn");
+
+    if (downloadButton) {
+        downloadButton.disabled = false;
+    }
+
+    setText("totalReports", String(totalReports));
+
+    showStatus(
+        "reportStatus",
+        "Professional report generated successfully."
+    );
+}
+
+
+// ==========================================
+// 16. DOWNLOAD PROFESSIONAL CSV REPORT
+// ==========================================
+
+function downloadReport() {
+    if (!latestReport) {
+        showStatus(
+            "reportStatus",
+            "Please generate a report first."
+        );
+
+        return;
+    }
+
+    const report = latestReport;
+
+    const rows = [
+        ["AQUASHIELD AI - FLOOD INTELLIGENCE REPORT"],
+
+        ["Field", "Value"],
+
+        ["Project", report.project],
+        ["Report ID", report.reportID],
+        ["Generated At", report.generatedAt],
+        ["Location", report.location],
+        ["Weather Data Source", report.dataSource],
+
+        ["Temperature (C)", report.temperature],
+        ["Humidity (%)", report.humidity],
+        ["Current Rainfall (mm)", report.currentRainfall],
+        ["Wind Speed (km/h)", report.windSpeed],
+
+        ["Estimated Risk Score", report.riskScore],
+        ["Estimated Risk Level", report.riskLevel],
+        ["Risk Explanation", report.riskExplanation],
+
+        ["Forecast Rainfall (mm)", report.forecastRainfall],
+        ["Maximum Rain Probability (%)", report.rainProbability],
+
+        ["Assessment Type", report.assessment],
+        ["Official Warning", report.officialWarning],
+
+        ["Disclaimer", report.disclaimer]
+    ];
+
+    const csv = rows.map(row => {
+        return row.map(value => {
+            return `"${String(value ?? "").replace(/"/g, '""')}"`;
+        }).join(",");
+    }).join("\r\n");
+
+    const blob = new Blob(
+        ["\uFEFF" + csv],
+        {
+            type: "text/csv;charset=utf-8;"
+        }
+    );
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = `${report.reportID}.csv`;
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    showStatus(
+        "reportStatus",
+        "Professional CSV report downloaded successfully."
+    );
+}
+
+
+// ==========================================
+// 17. DARK MODE
+// ==========================================
+
+function toggleDarkMode() {
+    document.body.classList.toggle("dark-mode");
+
+    const isDark =
+        document.body.classList.contains("dark-mode");
+
+    const button = $("themeToggle");
+
+    if (button) {
+        button.textContent = isDark
+            ? "☀️ Light Mode"
+            : "🌙 Dark Mode";
+    }
+}
+
+
+// ==========================================
+// 18. BACKEND HEALTH CHECK
+// ==========================================
+
+async function checkBackend() {
+    try {
+        const response = await fetch("/api/health");
+
+        if (!response.ok) {
+            throw new Error("Backend unavailable");
+        }
+
+        const data = await response.json();
+
+        console.log(
+            "AquaShield Backend:",
+            data.message
+        );
+
+    } catch (error) {
+        console.error(
+            "Backend Error:",
+            error.message
+        );
+
+        showStatus(
+            "weatherStatus",
+            "Backend connection failed. Please start the server."
+        );
+    }
+}
+
+
+// ==========================================
+// 19. INITIALIZE APPLICATION
+// ==========================================
+
+document.addEventListener("DOMContentLoaded", () => {
+    console.log("AquaShield AI initialized successfully.");
+
+    // BACKEND CHECK
+    checkBackend();
+
+    // LOAD PREVIOUS HISTORY AND CHART
+    renderWeatherHistory();
+
+    // SEARCH USING ENTER KEY
+    const cityInput = $("cityInput");
+
+    if (cityInput) {
+        cityInput.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+                loadWeather();
+            }
+        });
+    }
+
+    // HISTORY CSV BUTTON
+    const exportButton = $("exportHistoryBtn");
+
+    if (exportButton) {
+        exportButton.addEventListener(
+            "click",
+            exportWeatherHistory
+        );
+    }
+
+    // CLEAR HISTORY BUTTON
+    const clearButton = $("clearHistoryBtn");
+
+    if (clearButton) {
+        clearButton.addEventListener(
+            "click",
+            clearWeatherHistory
+        );
+    }
+
+    // DISABLE REPORT DOWNLOAD INITIALLY
+    const downloadButton = $("downloadReportBtn");
+
+    if (downloadButton) {
+        downloadButton.disabled = true;
+    }
+});

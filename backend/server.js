@@ -1,0 +1,453 @@
+
+const express = require("express");
+const cors = require("cors");
+const path = require("path");
+require("dotenv").config();
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(cors());
+app.use(express.json());
+
+app.use(express.static(
+    path.join(__dirname, "../frontend")
+));
+
+// =====================================
+// HOME
+// =====================================
+
+app.get("/", (req, res) => {
+    res.sendFile(
+        path.join(__dirname, "../frontend/index.html")
+    );
+});
+
+// =====================================
+// HEALTH CHECK
+// =====================================
+
+app.get("/api/health", (req, res) => {
+    res.json({
+        success: true,
+        project: "AquaShield AI",
+        message: "Backend is running successfully"
+    });
+});
+
+// =====================================
+// ESP32 SENSOR DATA STORAGE
+// =====================================
+
+let sensorData = {
+    waterLevel: null,
+    rainIntensity: null,
+    temperature: null,
+    humidity: null,
+    risk: "WAITING",
+    alert: "NO_DATA",
+    lastUpdated: null,
+    source: "Waiting for ESP32"
+};
+
+// =====================================
+// ESP32 SENSOR DATA RECEIVE API
+// =====================================
+
+app.post("/api/sensor", (req, res) => {
+
+    const {
+        waterLevel,
+        rainIntensity,
+        temperature,
+        humidity
+    } = req.body;
+
+    const values = [
+        waterLevel,
+        rainIntensity,
+        temperature,
+        humidity
+    ];
+
+    // Validate sensor readings
+    if (
+        values.some(value =>
+            value === undefined ||
+            value === null ||
+            !Number.isFinite(Number(value))
+        ) ||
+        Number(waterLevel) < 0 ||
+        Number(waterLevel) > 200 ||
+        Number(rainIntensity) < 0 ||
+        Number(rainIntensity) > 100 ||
+        Number(humidity) < 0 ||
+        Number(humidity) > 100
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid sensor data"
+        });
+    }
+
+    const level = Number(waterLevel);
+    const rain = Number(rainIntensity);
+    const temp = Number(temperature);
+    const hum = Number(humidity);
+
+    // Calculate sensor-based risk
+    let risk = "LOW";
+    let alert = "NORMAL";
+
+    if (
+        level >= 140 ||
+        (level >= 100 && rain >= 70)
+    ) {
+        risk = "HIGH";
+        alert = "FLOOD_WARNING";
+    }
+
+    else if (
+        level >= 80 ||
+        (level >= 50 && rain >= 50)
+    ) {
+        risk = "MEDIUM";
+        alert = "CAUTION";
+    }
+
+    // Store latest readings
+    sensorData = {
+        waterLevel: level,
+        rainIntensity: rain,
+        temperature: temp,
+        humidity: hum,
+        risk: risk,
+        alert: alert,
+        lastUpdated: new Date().toISOString(),
+        source: "ESP32 Wokwi Simulation"
+    };
+
+    res.json({
+        success: true,
+        message: "Sensor data received successfully",
+        data: sensorData
+    });
+});
+
+// =====================================
+// GET LATEST SENSOR DATA
+// =====================================
+
+app.get("/api/sensor", (req, res) => {
+
+    res.json({
+        success: true,
+        data: sensorData
+    });
+
+});
+
+// =====================================
+// FLOOD RISK ESTIMATION - WEATHER
+// =====================================
+
+function calculateFloodRisk(weatherData) {
+
+    const currentRain =
+        Number(weatherData.current.precipitation) || 0;
+
+    const humidity =
+        Number(weatherData.current.relative_humidity_2m) || 0;
+
+    const rainfall =
+        (weatherData.daily.precipitation_sum || []).map(Number);
+
+    const probabilities =
+        (weatherData.daily.precipitation_probability_max || [])
+            .map(Number);
+
+    const totalForecastRain = rainfall.reduce(
+        (total, value) => total + (value || 0),
+        0
+    );
+
+    const maximumProbability = probabilities.length
+        ? Math.max(...probabilities)
+        : 0;
+
+    let score = 0;
+
+    score += Math.min(currentRain * 4, 30);
+    score += Math.min(totalForecastRain * 2, 30);
+    score += humidity * 0.15;
+    score += maximumProbability * 0.20;
+
+    score = Math.min(Math.round(score), 100);
+
+    let level = "LOW";
+
+    if (score >= 60) {
+        level = "HIGH";
+    } else if (score >= 30) {
+        level = "MEDIUM";
+    }
+
+    return {
+        score,
+        level,
+        current_rainfall: currentRain,
+        forecast_rainfall: Number(totalForecastRain.toFixed(1)),
+        maximum_rain_probability: maximumProbability,
+        assessment_type: "Illustrative weather-based software estimate",
+        official_warning: false
+    };
+}
+
+// =====================================
+// FETCH WEATHER
+// =====================================
+
+async function getWeatherData(latitude, longitude) {
+
+    const weatherURL =
+        `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+        "&current=temperature_2m,relative_humidity_2m,apparent_temperature," +
+        "precipitation,rain,showers,weather_code,wind_speed_10m" +
+        "&daily=precipitation_sum,precipitation_probability_max," +
+        "temperature_2m_max,temperature_2m_min" +
+        "&timezone=auto&forecast_days=7";
+
+    const response = await fetch(weatherURL);
+
+    if (!response.ok) {
+        throw new Error("Weather service unavailable");
+    }
+
+    return response.json();
+}
+
+// =====================================
+// REVERSE GEOCODING
+// =====================================
+
+async function getLocationName(latitude, longitude) {
+
+    const geoURL =
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=14&addressdetails=1`;
+
+    try {
+
+        const response = await fetch(geoURL, {
+            headers: {
+                "User-Agent": "AquaShieldAI/1.0"
+            }
+        });
+
+        if (!response.ok) {
+            throw new Error("Location service unavailable");
+        }
+
+        const geoData = await response.json();
+        const address = geoData.address || {};
+
+        const city =
+            address.city ||
+            address.town ||
+            address.village ||
+            address.municipality ||
+            address.suburb ||
+            address.county ||
+            "GPS Location";
+
+        const district =
+            address.state_district ||
+            address.county ||
+            "";
+
+        const state = address.state || "";
+        const country = address.country || "India";
+
+        const parts = [city];
+
+        if (
+            district &&
+            district.toLowerCase() !== city.toLowerCase()
+        ) {
+            parts.push(district);
+        }
+
+        if (
+            state &&
+            !parts.some(
+                item => item.toLowerCase() === state.toLowerCase()
+            )
+        ) {
+            parts.push(state);
+        }
+
+        return {
+            city: parts.join(", "),
+            country
+        };
+
+    } catch (error) {
+
+        console.error("Reverse geocoding:", error.message);
+
+        return {
+            city: "GPS Location",
+            country: "India"
+        };
+    }
+}
+
+// =====================================
+// WEATHER API
+// =====================================
+
+app.get("/api/weather", async (req, res) => {
+
+    try {
+
+        const { city, lat, lon } = req.query;
+
+        let latitude;
+        let longitude;
+        let location = {};
+
+        // GPS LOCATION
+        if (lat !== undefined || lon !== undefined) {
+
+            latitude = Number(lat);
+            longitude = Number(lon);
+
+            if (
+                !Number.isFinite(latitude) ||
+                !Number.isFinite(longitude) ||
+                latitude < -90 ||
+                latitude > 90 ||
+                longitude < -180 ||
+                longitude > 180
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid location coordinates"
+                });
+            }
+
+            const detected = await getLocationName(
+                latitude,
+                longitude
+            );
+
+            location = {
+                city: detected.city,
+                country: detected.country,
+                latitude,
+                longitude,
+                location_source: "Browser geolocation"
+            };
+        }
+
+        // CITY SEARCH
+        else if (city && city.trim()) {
+
+            const geoURL =
+                "https://geocoding-api.open-meteo.com/v1/search?name=" +
+                encodeURIComponent(city.trim()) +
+                "&count=1&language=en&format=json";
+
+            const geoResponse = await fetch(geoURL);
+
+            if (!geoResponse.ok) {
+                throw new Error("Geocoding service unavailable");
+            }
+
+            const geoData = await geoResponse.json();
+
+            if (!geoData.results || !geoData.results.length) {
+                return res.status(404).json({
+                    success: false,
+                    message: "City not found"
+                });
+            }
+
+            const result = geoData.results[0];
+
+            latitude = result.latitude;
+            longitude = result.longitude;
+
+            location = {
+                city: result.name,
+                country: result.country,
+                latitude,
+                longitude,
+                location_source: "City search"
+            };
+        }
+
+        else {
+
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a city or GPS coordinates"
+            });
+        }
+
+        const weatherData = await getWeatherData(
+            latitude,
+            longitude
+        );
+
+        const risk = calculateFloodRisk(weatherData);
+
+        res.json({
+
+            success: true,
+            location,
+
+            current: {
+                temperature: weatherData.current.temperature_2m,
+                feels_like: weatherData.current.apparent_temperature,
+                humidity: weatherData.current.relative_humidity_2m,
+                precipitation: weatherData.current.precipitation,
+                rain: weatherData.current.rain,
+                wind_speed: weatherData.current.wind_speed_10m,
+                weather_code: weatherData.current.weather_code,
+                time: weatherData.current.time
+            },
+
+            forecast: weatherData.daily,
+            risk,
+            source: "Open-Meteo"
+
+        });
+
+    } catch (error) {
+
+        console.error("Weather API Error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Unable to fetch weather data. Please try again."
+        });
+    }
+});
+
+// =====================================
+// START SERVER
+// =====================================
+
+app.listen(PORT, "0.0.0.0", () => {
+
+    console.log("----------------------------------");
+    console.log("       AQUASHIELD AI SERVER");
+    console.log("----------------------------------");
+    console.log(`Server: http://localhost:${PORT}`);
+    console.log("Weather API: /api/weather");
+    console.log("Sensor API: /api/sensor");
+    console.log("Health API: /api/health");
+    console.log("----------------------------------");
+
+});
