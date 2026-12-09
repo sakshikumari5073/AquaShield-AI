@@ -24,6 +24,7 @@
 
         <a class="active" href="#">Dashboard</a>
         <a href="#monitoring">Live Monitoring</a>
+        <a href="#sensor-monitoring">Live Sensor Data</a>
         <a href="#weather">Weather Intelligence</a>
         <a href="#analytics">Flood Risk Analysis</a>
         <a href="#alertCenter">Alert Center</a>
@@ -31,8 +32,8 @@
         <a href="#reports">Reports</a>
 
         <div class="sidebar-bottom">
-            <p>Software Simulation</p>
-            <small>No hardware connected</small>
+            <p>ESP32 Simulation</p>
+            <small>Wokwi IoT Connected</small>
         </div>
 
     </aside>
@@ -292,6 +293,126 @@
                 <small>Backend connection status</small>
 
             </div>
+
+        </section>
+
+
+        <!-- LIVE ESP32 SENSOR MONITORING -->
+        <section class="panel" id="sensor-monitoring">
+
+            <div class="panel-heading">
+
+                <div>
+
+                    <p class="eyebrow">ESP32 LIVE DATA</p>
+
+                    <h2>Live Sensor Monitoring</h2>
+
+                    <p class="muted">
+                        Real-time readings received from Wokwi ESP32 simulation.
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <!-- CONNECTION STATUS -->
+            <div class="summary-item">
+
+                <span>ESP32 Connection</span>
+
+                <strong id="sensorConnectionStatus">
+                    Connecting...
+                </strong>
+
+            </div>
+
+
+            <!-- SENSOR CARDS -->
+            <div class="weather-cards">
+
+                <div class="weather-card">
+
+                    <p>Water Level</p>
+
+                    <h2 id="sensorWaterLevel">-- cm</h2>
+
+                </div>
+
+
+                <div class="weather-card">
+
+                    <p>Rain Intensity</p>
+
+                    <h2 id="sensorRain">-- %</h2>
+
+                </div>
+
+
+                <div class="weather-card">
+
+                    <p>Temperature</p>
+
+                    <h2 id="sensorTemperature">-- °C</h2>
+
+                </div>
+
+
+                <div class="weather-card">
+
+                    <p>Humidity</p>
+
+                    <h2 id="sensorHumidity">-- %</h2>
+
+                </div>
+
+            </div>
+
+
+            <!-- SENSOR RISK -->
+            <div class="summary-item">
+
+                <span>Sensor Flood Risk</span>
+
+                <strong id="sensorRisk" class="medium">
+                    WAITING
+                </strong>
+
+            </div>
+
+
+            <!-- SENSOR ALERT -->
+            <div class="summary-item">
+
+                <span>Sensor Alert</span>
+
+                <strong id="sensorAlert">
+                    WAITING
+                </strong>
+
+            </div>
+
+
+            <!-- LAST UPDATED -->
+            <div class="summary-item">
+
+                <span>Last Sensor Update</span>
+
+                <strong id="sensorLastUpdated">--</strong>
+
+            </div>
+
+
+            <p
+                id="sensorStatusMessage"
+                class="muted"
+                role="status"
+                aria-live="polite">
+
+                Waiting for ESP32 sensor data...
+
+            </p>
 
         </section>
 
@@ -565,17 +686,11 @@
                         <tr>
 
                             <th>Date & Time</th>
-
                             <th>Location</th>
-
                             <th>Temperature</th>
-
                             <th>Humidity</th>
-
                             <th>Rainfall</th>
-
                             <th>Risk Score</th>
-
                             <th>Risk Level</th>
 
                         </tr>
@@ -808,7 +923,7 @@
 
                 <span>Hardware sensors</span>
 
-                <strong>Not connected</strong>
+                <strong>Wokwi ESP32 Simulation</strong>
 
             </div>
 

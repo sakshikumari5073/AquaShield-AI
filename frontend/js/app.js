@@ -9,12 +9,18 @@ let riskChart = null;
 let historyRiskChart = null;
 let latestReport = null;
 let totalReports = 0;
+let sensorRefreshTimer = null;
 
 const $ = id => document.getElementById(id);
 
 // HISTORY SETTINGS
 const HISTORY_STORAGE_KEY = "aquashield_weather_history_v1";
 const MAX_HISTORY_RECORDS = 100;
+
+// SENSOR SETTINGS
+// Updated: Fetch live ESP32 data from Render server
+const SENSOR_API_URL = "https://aquashield-ai-stc4.onrender.com/api/sensor";
+const SENSOR_REFRESH_INTERVAL = 3000;
 
 
 // ==========================================
@@ -252,7 +258,7 @@ function loadCurrentLocation() {
 
 
 // ==========================================
-// 3. UPDATE COMPLETE DASHBOARD
+// 3. UPDATE COMPLETE WEATHER DASHBOARD
 // ==========================================
 
 function updateDashboard(data) {
@@ -272,19 +278,16 @@ function updateDashboard(data) {
     const current = data.current;
     const risk = data.risk;
 
-    // LOCATION
     setText(
         "locationName",
         `${data.location.city}, ${data.location.country}`
     );
 
-    // WEATHER DESCRIPTION
     setText(
         "weatherDescription",
         getWeatherDescription(Number(current.weather_code))
     );
 
-    // WEATHER CARDS
     setText(
         "temperature",
         `${formatNumber(current.temperature)} °C`
@@ -314,7 +317,6 @@ function updateDashboard(data) {
             : "--"
     );
 
-    // FLOOD RISK
     setText("riskLevel", risk.level);
     setText("riskScore", `${risk.score}/100`);
     setText("riskAssessment", risk.assessment_type);
@@ -329,7 +331,6 @@ function updateDashboard(data) {
         );
     }
 
-    // ANALYTICS
     setText(
         "riskRainfall",
         `${formatNumber(risk.forecast_rainfall)} mm`
@@ -340,17 +341,14 @@ function updateDashboard(data) {
         `${risk.maximum_rain_probability}%`
     );
 
-    // UPDATE OTHER SECTIONS
     updateForecast(data.forecast);
     updateRiskChart(data.forecast);
     updateMonitoring(data);
     updateAlertCenter(data);
     updateReportSummary(data);
 
-    // SAVE AUTOMATIC HISTORY RECORD
     saveWeatherHistory(data);
 
-    // INVALIDATE OLD REPORT AFTER NEW WEATHER DATA ARRIVES
     latestReport = null;
 
     const downloadButton = $("downloadReportBtn");
@@ -446,7 +444,6 @@ function updateRiskChart(forecast) {
     }
 
     const labels = forecast.time.map(formatDate);
-
     const rainfall = forecast.precipitation_sum || [];
 
     const probabilities =
@@ -532,7 +529,7 @@ function updateRiskChart(forecast) {
 
 
 // ==========================================
-// 6. MONITORING SUMMARY
+// 6. WEATHER MONITORING SUMMARY
 // ==========================================
 
 function updateMonitoring(data) {
@@ -558,7 +555,7 @@ function updateMonitoring(data) {
 
 
 // ==========================================
-// 7. ALERT CENTER
+// 7. WEATHER ALERT CENTER
 // ==========================================
 
 function updateAlertCenter(data) {
@@ -637,10 +634,190 @@ function updateReportSummary(data) {
 
 
 // ==========================================
-// 9. HISTORICAL WEATHER RECORDS
+// 9. LIVE ESP32 SENSOR DATA
 // ==========================================
 
-// READ SAVED HISTORY
+function updateSensorDashboard(data) {
+
+    if (!data) {
+        return;
+    }
+
+    const hasSensorData =
+        data.waterLevel !== null &&
+        data.waterLevel !== undefined &&
+        data.rainIntensity !== null &&
+        data.rainIntensity !== undefined &&
+        data.temperature !== null &&
+        data.temperature !== undefined &&
+        data.humidity !== null &&
+        data.humidity !== undefined &&
+        data.lastUpdated !== null;
+
+    if (!hasSensorData) {
+
+        setText("sensorConnectionStatus", "Waiting for ESP32");
+        setText("sensorWaterLevel", "-- cm");
+        setText("sensorRain", "-- %");
+        setText("sensorTemperature", "-- °C");
+        setText("sensorHumidity", "-- %");
+        setText("sensorRisk", "WAITING");
+        setText("sensorAlert", "NO DATA");
+        setText("sensorLastUpdated", "--");
+
+        setText(
+            "sensorStatusMessage",
+            "Waiting for ESP32 simulation to send sensor readings."
+        );
+
+        return;
+    }
+
+    const updateDate = new Date(data.lastUpdated);
+
+    const validDate = !Number.isNaN(updateDate.getTime());
+
+    const secondsOld = validDate
+        ? (Date.now() - updateDate.getTime()) / 1000
+        : Infinity;
+
+    if (secondsOld > 30 || secondsOld < -30) {
+
+        setText("sensorConnectionStatus", "Data Stale");
+
+        setText(
+            "sensorStatusMessage",
+            "No recent sensor update received. Check the Wokwi simulation."
+        );
+
+    } else {
+
+        setText("sensorConnectionStatus", "Connected");
+
+        setText(
+            "sensorStatusMessage",
+            "Live sensor data received successfully from Wokwi ESP32."
+        );
+    }
+
+    setText(
+        "sensorWaterLevel",
+        `${formatNumber(data.waterLevel)} cm`
+    );
+
+    setText(
+        "sensorRain",
+        `${formatNumber(data.rainIntensity, 0)} %`
+    );
+
+    setText(
+        "sensorTemperature",
+        `${formatNumber(data.temperature)} °C`
+    );
+
+    setText(
+        "sensorHumidity",
+        `${formatNumber(data.humidity)} %`
+    );
+
+    const risk = String(data.risk || "WAITING").toUpperCase();
+
+    setText("sensorRisk", risk);
+
+    const riskElement = $("sensorRisk");
+
+    if (riskElement) {
+
+        riskElement.classList.remove(
+            "low",
+            "medium",
+            "high"
+        );
+
+        if (["LOW", "MEDIUM", "HIGH"].includes(risk)) {
+            riskElement.classList.add(risk.toLowerCase());
+        }
+    }
+
+    setText(
+        "sensorAlert",
+        data.alert || "NORMAL"
+    );
+
+    setText(
+        "sensorLastUpdated",
+        validDate
+            ? updateDate.toLocaleString("en-IN")
+            : "--"
+    );
+}
+
+
+// ==========================================
+// 10. FETCH SENSOR DATA FROM RENDER SERVER
+// ==========================================
+
+async function loadSensorData() {
+
+    try {
+
+        const response = await fetch(SENSOR_API_URL, {
+            method: "GET",
+            cache: "no-store"
+        });
+
+        if (!response.ok) {
+            throw new Error(
+                `Sensor API error: ${response.status}`
+            );
+        }
+
+        const result = await response.json();
+
+        if (!result.success) {
+            throw new Error(
+                result.message || "Unable to retrieve sensor data."
+            );
+        }
+
+        updateSensorDashboard(result.data);
+
+    } catch (error) {
+
+        console.error("Sensor Fetch Error:", error);
+
+        setText("sensorConnectionStatus", "Disconnected");
+
+        setText(
+            "sensorStatusMessage",
+            "Unable to receive sensor data. Check the server connection."
+        );
+    }
+}
+
+
+// ==========================================
+// 11. AUTOMATIC SENSOR REFRESH
+// ==========================================
+
+function startSensorMonitoring() {
+
+    loadSensorData();
+
+    if (sensorRefreshTimer) {
+        clearInterval(sensorRefreshTimer);
+    }
+
+    sensorRefreshTimer = setInterval(() => {
+        loadSensorData();
+    }, SENSOR_REFRESH_INTERVAL);
+}
+
+
+// ==========================================
+// 12. HISTORICAL WEATHER RECORDS
+// ==========================================
+
 function getWeatherHistory() {
     try {
         const savedHistory = localStorage.getItem(
@@ -661,8 +838,6 @@ function getWeatherHistory() {
     }
 }
 
-
-// SAVE HISTORY TO BROWSER
 function storeWeatherHistory(records) {
     try {
         localStorage.setItem(
@@ -684,8 +859,6 @@ function storeWeatherHistory(records) {
     }
 }
 
-
-// SAVE ONE WEATHER RECORD
 function saveWeatherHistory(data) {
     if (!data || !data.current || !data.risk || !data.location) {
         return;
@@ -693,22 +866,16 @@ function saveWeatherHistory(data) {
 
     const record = {
         id: Date.now(),
-
         savedAt: new Date().toISOString(),
 
         location:
             `${data.location.city}, ${data.location.country}`,
 
         temperature: Number(data.current.temperature),
-
         humidity: Number(data.current.humidity),
-
         rainfall: Number(data.current.precipitation),
-
         windSpeed: Number(data.current.wind_speed),
-
         riskScore: Number(data.risk.score),
-
         riskLevel: String(data.risk.level),
 
         forecastRainfall:
@@ -741,7 +908,7 @@ function saveWeatherHistory(data) {
 
 
 // ==========================================
-// 10. HISTORICAL RISK TREND CHART
+// 13. HISTORICAL RISK TREND CHART
 // ==========================================
 
 function renderHistoryTrendChart() {
@@ -753,13 +920,11 @@ function renderHistoryTrendChart() {
 
     const records = getWeatherHistory().slice().reverse();
 
-    // DESTROY OLD CHART BEFORE CREATING A NEW ONE
     if (historyRiskChart) {
         historyRiskChart.destroy();
         historyRiskChart = null;
     }
 
-    // NO RECORDS = NO CHART
     if (records.length === 0) {
         return;
     }
@@ -793,34 +958,22 @@ function renderHistoryTrendChart() {
 
             datasets: [{
                 label: "Estimated Risk Score",
-
                 data: scores,
-
                 borderColor: "#167bc1",
-
                 backgroundColor: "rgba(22, 123, 193, 0.12)",
-
                 borderWidth: 3,
-
                 fill: true,
-
                 tension: 0.35,
-
                 pointRadius: 4,
-
                 pointHoverRadius: 7,
-
                 pointBackgroundColor: "#167bc1",
-
                 pointBorderColor: "#ffffff",
-
                 pointBorderWidth: 2
             }]
         },
 
         options: {
             responsive: true,
-
             maintainAspectRatio: false,
 
             interaction: {
@@ -867,7 +1020,7 @@ function renderHistoryTrendChart() {
 
 
 // ==========================================
-// 11. RENDER HISTORY TABLE AND STATISTICS
+// 14. RENDER HISTORY TABLE AND STATISTICS
 // ==========================================
 
 function renderWeatherHistory() {
@@ -877,7 +1030,6 @@ function renderWeatherHistory() {
 
     setText("historyTotal", String(history.length));
 
-    // EMPTY HISTORY
     if (history.length === 0) {
         setText("historyTemperature", "--");
         setText("historyRisk", "--");
@@ -900,7 +1052,6 @@ function renderWeatherHistory() {
         return;
     }
 
-    // CALCULATE AVERAGES
     const validTemperatures = history
         .map(record => Number(record.temperature))
         .filter(Number.isFinite);
@@ -937,10 +1088,8 @@ function renderWeatherHistory() {
             : `${averageRisk.toFixed(1)}/100`
     );
 
-    // UPDATE HISTORY CHART
     renderHistoryTrendChart();
 
-    // RENDER TABLE
     if (!tableBody) return;
 
     tableBody.innerHTML = "";
@@ -956,15 +1105,10 @@ function renderWeatherHistory() {
                 : date.toLocaleString("en-IN"),
 
             record.location || "--",
-
             `${formatNumber(record.temperature)} °C`,
-
             `${formatNumber(record.humidity)}%`,
-
             `${formatNumber(record.rainfall)} mm`,
-
             `${formatNumber(record.riskScore, 0)}/100`,
-
             record.riskLevel || "--"
         ];
 
@@ -992,7 +1136,7 @@ function renderWeatherHistory() {
 
 
 // ==========================================
-// 12. DOWNLOAD HISTORY CSV
+// 15. DOWNLOAD HISTORY CSV
 // ==========================================
 
 function exportWeatherHistory() {
@@ -1079,7 +1223,7 @@ function exportWeatherHistory() {
 
 
 // ==========================================
-// 13. CLEAR HISTORY
+// 16. CLEAR HISTORY
 // ==========================================
 
 function clearWeatherHistory() {
@@ -1124,7 +1268,7 @@ function clearWeatherHistory() {
 
 
 // ==========================================
-// 14. RISK SCORE EXPLANATION
+// 17. RISK SCORE EXPLANATION
 // ==========================================
 
 function getRiskExplanation(score) {
@@ -1143,7 +1287,7 @@ function getRiskExplanation(score) {
 
 
 // ==========================================
-// 15. GENERATE PROFESSIONAL REPORT
+// 18. GENERATE PROFESSIONAL REPORT
 // ==========================================
 
 function generateReport() {
@@ -1169,26 +1313,18 @@ function generateReport() {
 
     latestReport = {
         project: "AquaShield AI",
-
         reportID,
-
         generatedAt: now.toLocaleString("en-IN"),
 
         location:
             `${data.location.city}, ${data.location.country}`,
 
         dataSource: data.source || "Open-Meteo",
-
         temperature: data.current.temperature,
-
         humidity: data.current.humidity,
-
         currentRainfall: data.current.precipitation,
-
         windSpeed: data.current.wind_speed,
-
         riskScore: data.risk.score,
-
         riskLevel: data.risk.level,
 
         riskExplanation:
@@ -1218,9 +1354,7 @@ function generateReport() {
         preview.innerHTML = "";
 
         const heading = document.createElement("h3");
-
-        heading.textContent =
-            "🌊 AquaShield AI Weather Report";
+        heading.textContent = "🌊 AquaShield AI Weather Report";
 
         preview.appendChild(heading);
 
@@ -1230,19 +1364,15 @@ function generateReport() {
             ["Generated At", report.generatedAt],
             ["Location", report.location],
             ["Weather Data Source", report.dataSource],
-
             ["Temperature", `${report.temperature} °C`],
             ["Humidity", `${report.humidity}%`],
             ["Current Rainfall", `${report.currentRainfall} mm`],
             ["Wind Speed", `${report.windSpeed} km/h`],
-
             ["Estimated Risk Score", `${report.riskScore}/100`],
             ["Estimated Risk Level", report.riskLevel],
             ["Risk Explanation", report.riskExplanation],
-
             ["7-Day Forecast Rainfall", `${report.forecastRainfall} mm`],
             ["Maximum Rain Probability", `${report.rainProbability}%`],
-
             ["Assessment Type", report.assessment],
             ["Official Warning", report.officialWarning]
         ];
@@ -1251,7 +1381,6 @@ function generateReport() {
             const paragraph = document.createElement("p");
 
             const strong = document.createElement("strong");
-
             strong.textContent = `${label}: `;
 
             paragraph.appendChild(strong);
@@ -1264,7 +1393,6 @@ function generateReport() {
         });
 
         const disclaimer = document.createElement("p");
-
         disclaimer.textContent =
             `Disclaimer: ${report.disclaimer}`;
 
@@ -1287,7 +1415,7 @@ function generateReport() {
 
 
 // ==========================================
-// 16. DOWNLOAD PROFESSIONAL CSV REPORT
+// 19. DOWNLOAD PROFESSIONAL CSV REPORT
 // ==========================================
 
 function downloadReport() {
@@ -1304,30 +1432,23 @@ function downloadReport() {
 
     const rows = [
         ["AQUASHIELD AI - FLOOD INTELLIGENCE REPORT"],
-
         ["Field", "Value"],
-
         ["Project", report.project],
         ["Report ID", report.reportID],
         ["Generated At", report.generatedAt],
         ["Location", report.location],
         ["Weather Data Source", report.dataSource],
-
         ["Temperature (C)", report.temperature],
         ["Humidity (%)", report.humidity],
         ["Current Rainfall (mm)", report.currentRainfall],
         ["Wind Speed (km/h)", report.windSpeed],
-
         ["Estimated Risk Score", report.riskScore],
         ["Estimated Risk Level", report.riskLevel],
         ["Risk Explanation", report.riskExplanation],
-
         ["Forecast Rainfall (mm)", report.forecastRainfall],
         ["Maximum Rain Probability (%)", report.rainProbability],
-
         ["Assessment Type", report.assessment],
         ["Official Warning", report.officialWarning],
-
         ["Disclaimer", report.disclaimer]
     ];
 
@@ -1367,7 +1488,7 @@ function downloadReport() {
 
 
 // ==========================================
-// 17. DARK MODE
+// 20. DARK MODE
 // ==========================================
 
 function toggleDarkMode() {
@@ -1387,7 +1508,7 @@ function toggleDarkMode() {
 
 
 // ==========================================
-// 18. BACKEND HEALTH CHECK
+// 21. BACKEND HEALTH CHECK
 // ==========================================
 
 async function checkBackend() {
@@ -1420,19 +1541,19 @@ async function checkBackend() {
 
 
 // ==========================================
-// 19. INITIALIZE APPLICATION
+// 22. INITIALIZE APPLICATION
 // ==========================================
 
 document.addEventListener("DOMContentLoaded", () => {
+
     console.log("AquaShield AI initialized successfully.");
 
-    // BACKEND CHECK
     checkBackend();
 
-    // LOAD PREVIOUS HISTORY AND CHART
     renderWeatherHistory();
 
-    // SEARCH USING ENTER KEY
+    startSensorMonitoring();
+
     const cityInput = $("cityInput");
 
     if (cityInput) {
@@ -1443,7 +1564,6 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // HISTORY CSV BUTTON
     const exportButton = $("exportHistoryBtn");
 
     if (exportButton) {
@@ -1453,7 +1573,6 @@ document.addEventListener("DOMContentLoaded", () => {
         );
     }
 
-    // CLEAR HISTORY BUTTON
     const clearButton = $("clearHistoryBtn");
 
     if (clearButton) {
@@ -1463,7 +1582,6 @@ document.addEventListener("DOMContentLoaded", () => {
         );
     }
 
-    // DISABLE REPORT DOWNLOAD INITIALLY
     const downloadButton = $("downloadReportBtn");
 
     if (downloadButton) {
