@@ -10,6 +10,7 @@ let historyRiskChart = null;
 let latestReport = null;
 let totalReports = 0;
 let sensorRefreshTimer = null;
+let sensorFetchInProgress = false;
 
 const $ = id => document.getElementById(id);
 
@@ -18,9 +19,11 @@ const HISTORY_STORAGE_KEY = "aquashield_weather_history_v1";
 const MAX_HISTORY_RECORDS = 100;
 
 // SENSOR SETTINGS
-// Updated: Fetch live ESP32 data from Render server
-const SENSOR_API_URL = "https://aquashield-ai-stc4.onrender.com/api/sensor";
-const SENSOR_REFRESH_INTERVAL = 3000;
+const SENSOR_API_URL =
+    "https://aquashield-ai-stc4.onrender.com/api/sensor";
+
+const SENSOR_REFRESH_INTERVAL = 5000;
+const SENSOR_STALE_LIMIT = 60 * 1000;
 
 
 // ==========================================
@@ -97,7 +100,8 @@ function getWeatherDescription(code) {
         99: "Heavy Thunderstorm"
     };
 
-    return descriptions[code] || "Weather information unavailable";
+    return descriptions[code] ||
+        "Weather information unavailable";
 }
 
 function formatDate(dateString) {
@@ -117,8 +121,11 @@ function formatDate(dateString) {
 // ==========================================
 
 async function loadWeather() {
+
     const cityInput = $("cityInput");
-    const city = cityInput ? cityInput.value.trim() : "";
+    const city = cityInput
+        ? cityInput.value.trim()
+        : "";
 
     if (!city) {
         showStatus("weatherStatus", "Please enter a city name.");
@@ -132,9 +139,13 @@ async function loadWeather() {
         button.textContent = "Loading...";
     }
 
-    showStatus("weatherStatus", "Fetching weather information...");
+    showStatus(
+        "weatherStatus",
+        "Fetching weather information..."
+    );
 
     try {
+
         const data = await getJSON(
             `/api/weather?city=${encodeURIComponent(city)}`
         );
@@ -152,6 +163,7 @@ async function loadWeather() {
         );
 
     } catch (error) {
+
         console.error("Weather Search Error:", error);
 
         showStatus(
@@ -160,6 +172,7 @@ async function loadWeather() {
         );
 
     } finally {
+
         if (button) {
             button.disabled = false;
             button.textContent = "Search Weather";
@@ -173,11 +186,14 @@ async function loadWeather() {
 // ==========================================
 
 function loadCurrentLocation() {
+
     if (!navigator.geolocation) {
+
         showStatus(
             "locationStatus",
             "Geolocation is not supported by this browser."
         );
+
         return;
     }
 
@@ -188,15 +204,20 @@ function loadCurrentLocation() {
         button.textContent = "Detecting Location...";
     }
 
-    showStatus("locationStatus", "Detecting your location...");
+    showStatus(
+        "locationStatus",
+        "Detecting your location..."
+    );
 
     navigator.geolocation.getCurrentPosition(
 
         async position => {
+
             const lat = position.coords.latitude;
             const lon = position.coords.longitude;
 
             try {
+
                 const data = await getJSON(
                     `/api/weather?lat=${lat}&lon=${lon}`
                 );
@@ -214,22 +235,27 @@ function loadCurrentLocation() {
                 );
 
             } catch (error) {
+
                 console.error("GPS Weather Error:", error);
 
                 showStatus(
                     "locationStatus",
-                    error.message || "Unable to fetch location weather."
+                    error.message ||
+                    "Unable to fetch location weather."
                 );
 
             } finally {
+
                 if (button) {
                     button.disabled = false;
-                    button.textContent = "📍 Use My Current Location";
+                    button.textContent =
+                        "📍 Use My Current Location";
                 }
             }
         },
 
         error => {
+
             let message = "Unable to access your location.";
 
             if (error.code === 1) {
@@ -244,7 +270,8 @@ function loadCurrentLocation() {
 
             if (button) {
                 button.disabled = false;
-                button.textContent = "📍 Use My Current Location";
+                button.textContent =
+                    "📍 Use My Current Location";
             }
         },
 
@@ -262,8 +289,18 @@ function loadCurrentLocation() {
 // ==========================================
 
 function updateDashboard(data) {
-    if (!data || !data.current || !data.risk || !data.location) {
-        console.error("Incomplete dashboard data:", data);
+
+    if (
+        !data ||
+        !data.current ||
+        !data.risk ||
+        !data.location
+    ) {
+
+        console.error(
+            "Incomplete dashboard data:",
+            data
+        );
 
         showStatus(
             "weatherStatus",
@@ -285,7 +322,9 @@ function updateDashboard(data) {
 
     setText(
         "weatherDescription",
-        getWeatherDescription(Number(current.weather_code))
+        getWeatherDescription(
+            Number(current.weather_code)
+        )
     );
 
     setText(
@@ -317,14 +356,23 @@ function updateDashboard(data) {
             : "--"
     );
 
+    // WEATHER RISK - SEPARATE FROM SENSOR RISK
     setText("riskLevel", risk.level);
     setText("riskScore", `${risk.score}/100`);
-    setText("riskAssessment", risk.assessment_type);
+    setText(
+        "riskAssessment",
+        risk.assessment_type
+    );
 
     const riskElement = $("riskLevel");
 
     if (riskElement) {
-        riskElement.classList.remove("low", "medium", "high");
+
+        riskElement.classList.remove(
+            "low",
+            "medium",
+            "high"
+        );
 
         riskElement.classList.add(
             String(risk.level).toLowerCase()
@@ -365,10 +413,14 @@ function updateDashboard(data) {
     const preview = $("reportPreview");
 
     if (preview) {
+
         preview.innerHTML = `
             <div class="empty-report">
                 <h3>📊 No Reports Available</h3>
-                <p>Generate a new report using the latest weather data.</p>
+                <p>
+                    Generate a new report using the latest
+                    weather data.
+                </p>
             </div>
         `;
     }
@@ -380,6 +432,7 @@ function updateDashboard(data) {
 // ==========================================
 
 function updateForecast(forecast) {
+
     const container = $("forecastCards");
 
     if (!container || !forecast || !forecast.time) {
@@ -389,7 +442,9 @@ function updateForecast(forecast) {
     container.innerHTML = "";
 
     forecast.time.forEach((date, index) => {
-        const rainfall = forecast.precipitation_sum?.[index] ?? 0;
+
+        const rainfall =
+            forecast.precipitation_sum?.[index] ?? 0;
 
         const probability =
             forecast.precipitation_probability_max?.[index] ?? 0;
@@ -401,19 +456,22 @@ function updateForecast(forecast) {
             forecast.temperature_2m_min?.[index] ?? "--";
 
         const card = document.createElement("div");
+
         card.className = "forecast-card";
 
         const heading = document.createElement("h4");
         heading.textContent = formatDate(date);
 
         const temperature = document.createElement("p");
-        temperature.textContent = `${maxTemp}° / ${minTemp}°C`;
+        temperature.textContent =
+            `${maxTemp}° / ${minTemp}°C`;
 
         const rain = document.createElement("p");
         rain.textContent = `Rainfall: ${rainfall} mm`;
 
         const chance = document.createElement("p");
-        chance.textContent = `Rain chance: ${probability}%`;
+        chance.textContent =
+            `Rain chance: ${probability}%`;
 
         card.append(
             heading,
@@ -432,6 +490,7 @@ function updateForecast(forecast) {
 // ==========================================
 
 function updateRiskChart(forecast) {
+
     const canvas = $("riskChart");
 
     if (!canvas || typeof Chart === "undefined") {
@@ -455,12 +514,14 @@ function updateRiskChart(forecast) {
     }
 
     riskChart = new Chart(canvas, {
+
         type: "line",
 
         data: {
             labels,
 
             datasets: [
+
                 {
                     label: "Rainfall (mm)",
                     data: rainfall,
@@ -481,6 +542,7 @@ function updateRiskChart(forecast) {
         },
 
         options: {
+
             responsive: true,
             maintainAspectRatio: false,
 
@@ -496,7 +558,9 @@ function updateRiskChart(forecast) {
             },
 
             scales: {
+
                 rainAxis: {
+
                     type: "linear",
                     position: "left",
                     beginAtZero: true,
@@ -508,6 +572,7 @@ function updateRiskChart(forecast) {
                 },
 
                 probabilityAxis: {
+
                     type: "linear",
                     position: "right",
                     beginAtZero: true,
@@ -533,9 +598,13 @@ function updateRiskChart(forecast) {
 // ==========================================
 
 function updateMonitoring(data) {
+
     setText("monitoringStatus", "Connected");
 
-    setText("monitoringRisk", data.risk.level);
+    setText(
+        "monitoringRisk",
+        data.risk.level
+    );
 
     setText(
         "monitoringTemperature",
@@ -559,6 +628,7 @@ function updateMonitoring(data) {
 // ==========================================
 
 function updateAlertCenter(data) {
+
     const list = $("alertList");
 
     if (!list) return;
@@ -567,6 +637,7 @@ function updateAlertCenter(data) {
     const risk = data.risk;
 
     if (risk.level === "HIGH") {
+
         alerts.push({
             title: "High Estimated Weather Risk",
             message:
@@ -574,6 +645,7 @@ function updateAlertCenter(data) {
         });
 
     } else if (risk.level === "MEDIUM") {
+
         alerts.push({
             title: "Moderate Estimated Weather Risk",
             message:
@@ -581,6 +653,7 @@ function updateAlertCenter(data) {
         });
 
     } else {
+
         alerts.push({
             title: "Low Estimated Weather Risk",
             message:
@@ -589,6 +662,7 @@ function updateAlertCenter(data) {
     }
 
     if (Number(data.current.precipitation) > 0) {
+
         alerts.push({
             title: "Precipitation Detected",
             message:
@@ -599,6 +673,7 @@ function updateAlertCenter(data) {
     list.innerHTML = "";
 
     alerts.forEach(alert => {
+
         const item = document.createElement("div");
         item.className = "alert-item";
 
@@ -613,7 +688,10 @@ function updateAlertCenter(data) {
         list.appendChild(item);
     });
 
-    setText("activeAlertCount", String(alerts.length));
+    setText(
+        "activeAlertCount",
+        String(alerts.length)
+    );
 }
 
 
@@ -622,9 +700,16 @@ function updateAlertCenter(data) {
 // ==========================================
 
 function updateReportSummary(data) {
-    setText("totalReports", String(totalReports));
 
-    setText("reportRiskLevel", data.risk.level);
+    setText(
+        "totalReports",
+        String(totalReports)
+    );
+
+    setText(
+        "reportRiskLevel",
+        data.risk.level
+    );
 
     setText(
         "reportRainfall",
@@ -639,24 +724,26 @@ function updateReportSummary(data) {
 
 function updateSensorDashboard(data) {
 
-    if (!data) {
-        return;
-    }
+    if (!data) return;
 
-    const hasSensorData =
-        data.waterLevel !== null &&
-        data.waterLevel !== undefined &&
-        data.rainIntensity !== null &&
-        data.rainIntensity !== undefined &&
-        data.temperature !== null &&
-        data.temperature !== undefined &&
-        data.humidity !== null &&
-        data.humidity !== undefined &&
-        data.lastUpdated !== null;
+    const hasSensorData = [
+        data.waterLevel,
+        data.rainIntensity,
+        data.temperature,
+        data.humidity
+    ].every(value =>
+        value !== null &&
+        value !== undefined &&
+        Number.isFinite(Number(value))
+    );
 
-    if (!hasSensorData) {
+    if (!hasSensorData || !data.lastUpdated) {
 
-        setText("sensorConnectionStatus", "Waiting for ESP32");
+        setText(
+            "sensorConnectionStatus",
+            "Waiting for ESP32"
+        );
+
         setText("sensorWaterLevel", "-- cm");
         setText("sensorRain", "-- %");
         setText("sensorTemperature", "-- °C");
@@ -675,28 +762,40 @@ function updateSensorDashboard(data) {
 
     const updateDate = new Date(data.lastUpdated);
 
-    const validDate = !Number.isNaN(updateDate.getTime());
+    const validDate =
+        Number.isFinite(updateDate.getTime());
 
-    const secondsOld = validDate
-        ? (Date.now() - updateDate.getTime()) / 1000
+    const ageMilliseconds = validDate
+        ? Date.now() - updateDate.getTime()
         : Infinity;
 
-    if (secondsOld > 30 || secondsOld < -30) {
+    const isFresh =
+        validDate &&
+        ageMilliseconds >= -30000 &&
+        ageMilliseconds <= SENSOR_STALE_LIMIT;
 
-        setText("sensorConnectionStatus", "Data Stale");
+    if (isFresh) {
 
         setText(
-            "sensorStatusMessage",
-            "No recent sensor update received. Check the Wokwi simulation."
+            "sensorConnectionStatus",
+            "Connected"
         );
-
-    } else {
-
-        setText("sensorConnectionStatus", "Connected");
 
         setText(
             "sensorStatusMessage",
             "Live sensor data received successfully from Wokwi ESP32."
+        );
+
+    } else {
+
+        setText(
+            "sensorConnectionStatus",
+            "Data Stale"
+        );
+
+        setText(
+            "sensorStatusMessage",
+            "Last sensor reading is available, but a recent update has not been received. Check Wokwi simulation."
         );
     }
 
@@ -720,7 +819,8 @@ function updateSensorDashboard(data) {
         `${formatNumber(data.humidity)} %`
     );
 
-    const risk = String(data.risk || "WAITING").toUpperCase();
+    const risk =
+        String(data.risk || "WAITING").toUpperCase();
 
     setText("sensorRisk", risk);
 
@@ -735,7 +835,10 @@ function updateSensorDashboard(data) {
         );
 
         if (["LOW", "MEDIUM", "HIGH"].includes(risk)) {
-            riskElement.classList.add(risk.toLowerCase());
+
+            riskElement.classList.add(
+                risk.toLowerCase()
+            );
         }
     }
 
@@ -759,14 +862,29 @@ function updateSensorDashboard(data) {
 
 async function loadSensorData() {
 
+    if (sensorFetchInProgress) return;
+
+    sensorFetchInProgress = true;
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+        controller.abort();
+    }, 25000);
+
     try {
 
-        const response = await fetch(SENSOR_API_URL, {
-            method: "GET",
-            cache: "no-store"
-        });
+        const response = await fetch(
+            SENSOR_API_URL,
+            {
+                method: "GET",
+                cache: "no-store",
+                signal: controller.signal
+            }
+        );
 
         if (!response.ok) {
+
             throw new Error(
                 `Sensor API error: ${response.status}`
             );
@@ -775,8 +893,10 @@ async function loadSensorData() {
         const result = await response.json();
 
         if (!result.success) {
+
             throw new Error(
-                result.message || "Unable to retrieve sensor data."
+                result.message ||
+                "Unable to retrieve sensor data."
             );
         }
 
@@ -784,14 +904,28 @@ async function loadSensorData() {
 
     } catch (error) {
 
-        console.error("Sensor Fetch Error:", error);
+        console.error(
+            "Sensor Fetch Error:",
+            error
+        );
 
-        setText("sensorConnectionStatus", "Disconnected");
+        setText(
+            "sensorConnectionStatus",
+            "Disconnected"
+        );
 
         setText(
             "sensorStatusMessage",
-            "Unable to receive sensor data. Check the server connection."
+            error.name === "AbortError"
+                ? "Sensor server request timed out. Retrying automatically."
+                : "Unable to contact sensor server. Retrying automatically."
         );
+
+    } finally {
+
+        clearTimeout(timeout);
+
+        sensorFetchInProgress = false;
     }
 }
 
@@ -802,14 +936,16 @@ async function loadSensorData() {
 
 function startSensorMonitoring() {
 
-    loadSensorData();
-
     if (sensorRefreshTimer) {
         clearInterval(sensorRefreshTimer);
     }
 
+    loadSensorData();
+
     sensorRefreshTimer = setInterval(() => {
+
         loadSensorData();
+
     }, SENSOR_REFRESH_INTERVAL);
 }
 
@@ -819,10 +955,11 @@ function startSensorMonitoring() {
 // ==========================================
 
 function getWeatherHistory() {
+
     try {
-        const savedHistory = localStorage.getItem(
-            HISTORY_STORAGE_KEY
-        );
+
+        const savedHistory =
+            localStorage.getItem(HISTORY_STORAGE_KEY);
 
         if (!savedHistory) {
             return [];
@@ -830,16 +967,22 @@ function getWeatherHistory() {
 
         const records = JSON.parse(savedHistory);
 
-        return Array.isArray(records) ? records : [];
+        return Array.isArray(records)
+            ? records
+            : [];
 
     } catch (error) {
+
         console.error("History Read Error:", error);
+
         return [];
     }
 }
 
 function storeWeatherHistory(records) {
+
     try {
+
         localStorage.setItem(
             HISTORY_STORAGE_KEY,
             JSON.stringify(records)
@@ -848,7 +991,11 @@ function storeWeatherHistory(records) {
         return true;
 
     } catch (error) {
-        console.error("History Storage Error:", error);
+
+        console.error(
+            "History Storage Error:",
+            error
+        );
 
         showStatus(
             "historyStatus",
@@ -860,11 +1007,18 @@ function storeWeatherHistory(records) {
 }
 
 function saveWeatherHistory(data) {
-    if (!data || !data.current || !data.risk || !data.location) {
+
+    if (
+        !data ||
+        !data.current ||
+        !data.risk ||
+        !data.location
+    ) {
         return;
     }
 
     const record = {
+
         id: Date.now(),
         savedAt: new Date().toISOString(),
 
@@ -884,7 +1038,8 @@ function saveWeatherHistory(data) {
         rainProbability:
             Number(data.risk.maximum_rain_probability),
 
-        dataSource: data.source || "Open-Meteo"
+        dataSource:
+            data.source || "Open-Meteo"
     };
 
     const history = getWeatherHistory();
@@ -897,6 +1052,7 @@ function saveWeatherHistory(data) {
     );
 
     if (storeWeatherHistory(limitedHistory)) {
+
         renderWeatherHistory();
 
         showStatus(
@@ -912,16 +1068,20 @@ function saveWeatherHistory(data) {
 // ==========================================
 
 function renderHistoryTrendChart() {
+
     const canvas = $("historyRiskChart");
 
     if (!canvas || typeof Chart === "undefined") {
         return;
     }
 
-    const records = getWeatherHistory().slice().reverse();
+    const records =
+        getWeatherHistory().slice().reverse();
 
     if (historyRiskChart) {
+
         historyRiskChart.destroy();
+
         historyRiskChart = null;
     }
 
@@ -930,6 +1090,7 @@ function renderHistoryTrendChart() {
     }
 
     const labels = records.map(record => {
+
         const date = new Date(record.savedAt);
 
         if (Number.isNaN(date.getTime())) {
@@ -945,18 +1106,24 @@ function renderHistoryTrendChart() {
     });
 
     const scores = records.map(record => {
+
         const score = Number(record.riskScore);
 
-        return Number.isFinite(score) ? score : 0;
+        return Number.isFinite(score)
+            ? score
+            : 0;
     });
 
     historyRiskChart = new Chart(canvas, {
+
         type: "line",
 
         data: {
+
             labels: labels,
 
             datasets: [{
+
                 label: "Estimated Risk Score",
                 data: scores,
                 borderColor: "#167bc1",
@@ -973,6 +1140,7 @@ function renderHistoryTrendChart() {
         },
 
         options: {
+
             responsive: true,
             maintainAspectRatio: false,
 
@@ -982,12 +1150,15 @@ function renderHistoryTrendChart() {
             },
 
             plugins: {
+
                 legend: {
                     display: true
                 },
 
                 tooltip: {
+
                     callbacks: {
+
                         label: context => {
                             return `Risk Score: ${context.parsed.y}/100`;
                         }
@@ -996,7 +1167,9 @@ function renderHistoryTrendChart() {
             },
 
             scales: {
+
                 y: {
+
                     beginAtZero: true,
                     min: 0,
                     max: 100,
@@ -1008,6 +1181,7 @@ function renderHistoryTrendChart() {
                 },
 
                 x: {
+
                     title: {
                         display: true,
                         text: "Record Date & Time"
@@ -1024,26 +1198,35 @@ function renderHistoryTrendChart() {
 // ==========================================
 
 function renderWeatherHistory() {
+
     const history = getWeatherHistory();
 
     const tableBody = $("historyTableBody");
 
-    setText("historyTotal", String(history.length));
+    setText(
+        "historyTotal",
+        String(history.length)
+    );
 
     if (history.length === 0) {
+
         setText("historyTemperature", "--");
         setText("historyRisk", "--");
 
         if (tableBody) {
+
             tableBody.innerHTML = "";
 
             const row = document.createElement("tr");
             const cell = document.createElement("td");
 
             cell.colSpan = 7;
-            cell.textContent = "No historical records available.";
+
+            cell.textContent =
+                "No historical records available.";
 
             row.appendChild(cell);
+
             tableBody.appendChild(row);
         }
 
@@ -1095,34 +1278,45 @@ function renderWeatherHistory() {
     tableBody.innerHTML = "";
 
     history.forEach(record => {
+
         const row = document.createElement("tr");
 
         const date = new Date(record.savedAt);
 
         const values = [
+
             Number.isNaN(date.getTime())
                 ? "--"
                 : date.toLocaleString("en-IN"),
 
             record.location || "--",
+
             `${formatNumber(record.temperature)} °C`,
+
             `${formatNumber(record.humidity)}%`,
+
             `${formatNumber(record.rainfall)} mm`,
+
             `${formatNumber(record.riskScore, 0)}/100`,
+
             record.riskLevel || "--"
         ];
 
         values.forEach((value, index) => {
+
             const cell = document.createElement("td");
 
             cell.textContent = String(value);
 
             if (index === 6) {
+
                 const level = String(
                     record.riskLevel || ""
                 ).toLowerCase();
 
-                if (["low", "medium", "high"].includes(level)) {
+                if (
+                    ["low", "medium", "high"].includes(level)
+                ) {
                     cell.classList.add(level);
                 }
             }
@@ -1140,9 +1334,11 @@ function renderWeatherHistory() {
 // ==========================================
 
 function exportWeatherHistory() {
+
     const history = getWeatherHistory();
 
     if (history.length === 0) {
+
         showStatus(
             "historyStatus",
             "No history records available to download."
@@ -1152,6 +1348,7 @@ function exportWeatherHistory() {
     }
 
     const rows = [
+
         ["AQUASHIELD AI - HISTORICAL WEATHER RECORDS"],
 
         [
@@ -1170,7 +1367,9 @@ function exportWeatherHistory() {
     ];
 
     history.forEach(record => {
+
         rows.push([
+
             new Date(record.savedAt).toLocaleString("en-IN"),
             record.location,
             record.temperature,
@@ -1186,9 +1385,13 @@ function exportWeatherHistory() {
     });
 
     const csv = rows.map(row => {
+
         return row.map(value => {
+
             return `"${String(value ?? "").replace(/"/g, '""')}"`;
+
         }).join(",");
+
     }).join("\r\n");
 
     const blob = new Blob(
@@ -1213,7 +1416,9 @@ function exportWeatherHistory() {
 
     link.remove();
 
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 1000);
 
     showStatus(
         "historyStatus",
@@ -1227,9 +1432,11 @@ function exportWeatherHistory() {
 // ==========================================
 
 function clearWeatherHistory() {
+
     const history = getWeatherHistory();
 
     if (history.length === 0) {
+
         showStatus(
             "historyStatus",
             "There are no records to clear."
@@ -1242,11 +1449,10 @@ function clearWeatherHistory() {
         "Are you sure you want to delete all historical weather records?"
     );
 
-    if (!confirmed) {
-        return;
-    }
+    if (!confirmed) return;
 
     try {
+
         localStorage.removeItem(HISTORY_STORAGE_KEY);
 
         renderWeatherHistory();
@@ -1257,7 +1463,11 @@ function clearWeatherHistory() {
         );
 
     } catch (error) {
-        console.error("Clear History Error:", error);
+
+        console.error(
+            "Clear History Error:",
+            error
+        );
 
         showStatus(
             "historyStatus",
@@ -1272,6 +1482,7 @@ function clearWeatherHistory() {
 // ==========================================
 
 function getRiskExplanation(score) {
+
     const numericScore = Number(score);
 
     if (numericScore >= 60) {
@@ -1291,7 +1502,9 @@ function getRiskExplanation(score) {
 // ==========================================
 
 function generateReport() {
+
     if (!currentWeatherData) {
+
         showStatus(
             "reportStatus",
             "Please search a city or load GPS weather first."
@@ -1312,6 +1525,7 @@ function generateReport() {
         now.getTime();
 
     latestReport = {
+
         project: "AquaShield AI",
         reportID,
         generatedAt: now.toLocaleString("en-IN"),
@@ -1351,14 +1565,18 @@ function generateReport() {
     const preview = $("reportPreview");
 
     if (preview) {
+
         preview.innerHTML = "";
 
         const heading = document.createElement("h3");
-        heading.textContent = "🌊 AquaShield AI Weather Report";
+
+        heading.textContent =
+            "🌊 AquaShield AI Weather Report";
 
         preview.appendChild(heading);
 
         const details = [
+
             ["Project", report.project],
             ["Report ID", report.reportID],
             ["Generated At", report.generatedAt],
@@ -1378,9 +1596,11 @@ function generateReport() {
         ];
 
         details.forEach(([label, value]) => {
+
             const paragraph = document.createElement("p");
 
             const strong = document.createElement("strong");
+
             strong.textContent = `${label}: `;
 
             paragraph.appendChild(strong);
@@ -1393,6 +1613,7 @@ function generateReport() {
         });
 
         const disclaimer = document.createElement("p");
+
         disclaimer.textContent =
             `Disclaimer: ${report.disclaimer}`;
 
@@ -1405,7 +1626,10 @@ function generateReport() {
         downloadButton.disabled = false;
     }
 
-    setText("totalReports", String(totalReports));
+    setText(
+        "totalReports",
+        String(totalReports)
+    );
 
     showStatus(
         "reportStatus",
@@ -1419,7 +1643,9 @@ function generateReport() {
 // ==========================================
 
 function downloadReport() {
+
     if (!latestReport) {
+
         showStatus(
             "reportStatus",
             "Please generate a report first."
@@ -1431,6 +1657,7 @@ function downloadReport() {
     const report = latestReport;
 
     const rows = [
+
         ["AQUASHIELD AI - FLOOD INTELLIGENCE REPORT"],
         ["Field", "Value"],
         ["Project", report.project],
@@ -1453,9 +1680,13 @@ function downloadReport() {
     ];
 
     const csv = rows.map(row => {
+
         return row.map(value => {
+
             return `"${String(value ?? "").replace(/"/g, '""')}"`;
+
         }).join(",");
+
     }).join("\r\n");
 
     const blob = new Blob(
@@ -1470,6 +1701,7 @@ function downloadReport() {
     const link = document.createElement("a");
 
     link.href = url;
+
     link.download = `${report.reportID}.csv`;
 
     document.body.appendChild(link);
@@ -1478,7 +1710,9 @@ function downloadReport() {
 
     link.remove();
 
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 1000);
 
     showStatus(
         "reportStatus",
@@ -1492,6 +1726,7 @@ function downloadReport() {
 // ==========================================
 
 function toggleDarkMode() {
+
     document.body.classList.toggle("dark-mode");
 
     const isDark =
@@ -1500,6 +1735,7 @@ function toggleDarkMode() {
     const button = $("themeToggle");
 
     if (button) {
+
         button.textContent = isDark
             ? "☀️ Light Mode"
             : "🌙 Dark Mode";
@@ -1512,7 +1748,9 @@ function toggleDarkMode() {
 // ==========================================
 
 async function checkBackend() {
+
     try {
+
         const response = await fetch("/api/health");
 
         if (!response.ok) {
@@ -1527,6 +1765,7 @@ async function checkBackend() {
         );
 
     } catch (error) {
+
         console.error(
             "Backend Error:",
             error.message
@@ -1544,47 +1783,59 @@ async function checkBackend() {
 // 22. INITIALIZE APPLICATION
 // ==========================================
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener(
+    "DOMContentLoaded",
+    () => {
 
-    console.log("AquaShield AI initialized successfully.");
-
-    checkBackend();
-
-    renderWeatherHistory();
-
-    startSensorMonitoring();
-
-    const cityInput = $("cityInput");
-
-    if (cityInput) {
-        cityInput.addEventListener("keydown", event => {
-            if (event.key === "Enter") {
-                loadWeather();
-            }
-        });
-    }
-
-    const exportButton = $("exportHistoryBtn");
-
-    if (exportButton) {
-        exportButton.addEventListener(
-            "click",
-            exportWeatherHistory
+        console.log(
+            "AquaShield AI initialized successfully."
         );
+
+        checkBackend();
+
+        renderWeatherHistory();
+
+        startSensorMonitoring();
+
+        const cityInput = $("cityInput");
+
+        if (cityInput) {
+
+            cityInput.addEventListener(
+                "keydown",
+                event => {
+
+                    if (event.key === "Enter") {
+                        loadWeather();
+                    }
+                }
+            );
+        }
+
+        const exportButton = $("exportHistoryBtn");
+
+        if (exportButton) {
+
+            exportButton.addEventListener(
+                "click",
+                exportWeatherHistory
+            );
+        }
+
+        const clearButton = $("clearHistoryBtn");
+
+        if (clearButton) {
+
+            clearButton.addEventListener(
+                "click",
+                clearWeatherHistory
+            );
+        }
+
+        const downloadButton = $("downloadReportBtn");
+
+        if (downloadButton) {
+            downloadButton.disabled = true;
+        }
     }
-
-    const clearButton = $("clearHistoryBtn");
-
-    if (clearButton) {
-        clearButton.addEventListener(
-            "click",
-            clearWeatherHistory
-        );
-    }
-
-    const downloadButton = $("downloadReportBtn");
-
-    if (downloadButton) {
-        downloadButton.disabled = true;
-    }
-});
+);
