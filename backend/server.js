@@ -28,21 +28,59 @@ app.use((req, res, next) => {
 });
 
 // =====================================
-// FETCH WITH TIMEOUT
+// FETCH WITH TIMEOUT + DIAGNOSTICS
 // =====================================
 
-async function fetchWithTimeout(url, options = {}) {
+async function fetchWithTimeout(
+    url,
+    options = {},
+    serviceName = "External API"
+) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const startedAt = Date.now();
+    let timedOut = false;
+
+    const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, 15000);
+
+    console.log(`[WEATHER DEBUG] ${serviceName}: request started`);
 
     try {
-        return await fetch(url, {
+        const response = await fetch(url, {
             ...options,
             signal: controller.signal
         });
+
+        console.log(
+            `[WEATHER DEBUG] ${serviceName}: HTTP ${response.status} (${Date.now() - startedAt} ms)`
+        );
+
+        return response;
+
     } catch (error) {
-        console.error("FETCH ERROR:", error.message);
+        const cause = error.cause;
+
+        console.error(`[WEATHER DEBUG] ${serviceName}: request failed`, {
+            name: error.name,
+            message: error.message,
+            timedOut,
+            durationMs: Date.now() - startedAt,
+            causeName: cause?.name || null,
+            causeMessage: cause?.message || null,
+            causeCode: cause?.code || null,
+            nestedErrors: Array.isArray(cause?.errors)
+                ? cause.errors.map(item => ({
+                    name: item.name,
+                    message: item.message,
+                    code: item.code
+                }))
+                : []
+        });
+
         throw error;
+
     } finally {
         clearTimeout(timeout);
     }
@@ -270,6 +308,7 @@ function calculateFloodRisk(weatherData) {
         : 0;
 
     let score = 0;
+
     score += Math.min(currentRain * 4, 30);
     score += Math.min(totalForecastRain * 2, 30);
     score += humidity * 0.15;
@@ -279,8 +318,11 @@ function calculateFloodRisk(weatherData) {
 
     let level = "LOW";
 
-    if (score >= 60) level = "HIGH";
-    else if (score >= 30) level = "MEDIUM";
+    if (score >= 60) {
+        level = "HIGH";
+    } else if (score >= 30) {
+        level = "MEDIUM";
+    }
 
     return {
         score,
@@ -306,7 +348,13 @@ async function getWeatherData(latitude, longitude) {
         "temperature_2m_max,temperature_2m_min" +
         "&timezone=auto&forecast_days=7";
 
-    const response = await fetchWithTimeout(weatherURL);
+    console.log("[WEATHER DEBUG] Forecast URL:", weatherURL);
+
+    const response = await fetchWithTimeout(
+        weatherURL,
+        {},
+        "Open-Meteo Forecast"
+    );
 
     if (!response.ok) {
         throw new Error(`Weather service HTTP ${response.status}`);
@@ -317,6 +365,8 @@ async function getWeatherData(latitude, longitude) {
     if (!data.current || !data.daily) {
         throw new Error("Invalid weather API response");
     }
+
+    console.log("[WEATHER DEBUG] Forecast data received successfully");
 
     return data;
 }
@@ -330,11 +380,15 @@ async function getLocationName(latitude, longitude) {
         `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=14&addressdetails=1`;
 
     try {
-        const response = await fetchWithTimeout(geoURL, {
-            headers: {
-                "User-Agent": "AquaShieldAI/1.0 (weather application)"
-            }
-        });
+        const response = await fetchWithTimeout(
+            geoURL,
+            {
+                headers: {
+                    "User-Agent": "AquaShieldAI/1.0 (weather application)"
+                }
+            },
+            "Nominatim Reverse Geocoding"
+        );
 
         if (!response.ok) {
             throw new Error(`Location service HTTP ${response.status}`);
@@ -375,7 +429,12 @@ async function getLocationName(latitude, longitude) {
         };
 
     } catch (error) {
-        console.error("REVERSE GEOCODING ERROR:", error.message);
+        console.error("[WEATHER DEBUG] REVERSE GEOCODING ERROR:", {
+            name: error.name,
+            message: error.message,
+            cause: error.cause?.message || null,
+            code: error.cause?.code || null
+        });
 
         return {
             city: "GPS Location",
@@ -389,6 +448,8 @@ async function getLocationName(latitude, longitude) {
 // =====================================
 
 app.get("/api/weather", async (req, res) => {
+    console.log("[WEATHER DEBUG] Weather request received:", req.query);
+
     try {
         const { city, lat, lon } = req.query;
 
@@ -396,6 +457,7 @@ app.get("/api/weather", async (req, res) => {
         let longitude;
         let location = {};
 
+        // GPS LOCATION
         if (lat !== undefined || lon !== undefined) {
             latitude = Number(lat);
             longitude = Number(lon);
@@ -414,7 +476,10 @@ app.get("/api/weather", async (req, res) => {
                 });
             }
 
-            const detected = await getLocationName(latitude, longitude);
+            const detected = await getLocationName(
+                latitude,
+                longitude
+            );
 
             location = {
                 city: detected.city,
@@ -424,21 +489,32 @@ app.get("/api/weather", async (req, res) => {
                 location_source: "Browser geolocation"
             };
 
+        // CITY SEARCH
         } else if (city && city.trim()) {
             const geoURL =
                 "https://geocoding-api.open-meteo.com/v1/search?name=" +
                 encodeURIComponent(city.trim()) +
                 "&count=1&language=en&format=json";
 
-            const geoResponse = await fetchWithTimeout(geoURL);
+            console.log("[WEATHER DEBUG] Geocoding URL:", geoURL);
+
+            const geoResponse = await fetchWithTimeout(
+                geoURL,
+                {},
+                "Open-Meteo Geocoding"
+            );
 
             if (!geoResponse.ok) {
-                throw new Error(`Geocoding service HTTP ${geoResponse.status}`);
+                throw new Error(
+                    `Geocoding service HTTP ${geoResponse.status}`
+                );
             }
 
             const geoData = await geoResponse.json();
 
             if (!geoData.results || !geoData.results.length) {
+                console.log("[WEATHER DEBUG] City not found:", city);
+
                 return res.status(404).json({
                     success: false,
                     message: "City not found. Try another city name."
@@ -458,6 +534,11 @@ app.get("/api/weather", async (req, res) => {
                 location_source: "City search"
             };
 
+            console.log("[WEATHER DEBUG] City coordinates:", {
+                latitude,
+                longitude
+            });
+
         } else {
             return res.status(400).json({
                 success: false,
@@ -465,12 +546,20 @@ app.get("/api/weather", async (req, res) => {
             });
         }
 
-        const weatherData = await getWeatherData(latitude, longitude);
+        // FETCH WEATHER
+        const weatherData = await getWeatherData(
+            latitude,
+            longitude
+        );
+
         const risk = calculateFloodRisk(weatherData);
+
+        console.log("[WEATHER DEBUG] Weather request completed successfully");
 
         return res.json({
             success: true,
             location,
+
             current: {
                 temperature: weatherData.current.temperature_2m,
                 feels_like: weatherData.current.apparent_temperature,
@@ -481,13 +570,26 @@ app.get("/api/weather", async (req, res) => {
                 weather_code: weatherData.current.weather_code,
                 time: weatherData.current.time
             },
+
             forecast: weatherData.daily,
             risk,
             source: "Open-Meteo"
         });
 
     } catch (error) {
-        console.error("WEATHER API ERROR:", error);
+        console.error("[WEATHER DEBUG] WEATHER API ERROR:", {
+            name: error.name,
+            message: error.message,
+            causeName: error.cause?.name || null,
+            causeMessage: error.cause?.message || null,
+            causeCode: error.cause?.code || null,
+            nestedErrors: Array.isArray(error.cause?.errors)
+                ? error.cause.errors.map(item => ({
+                    message: item.message,
+                    code: item.code
+                }))
+                : []
+        });
 
         return res.status(500).json({
             success: false,
@@ -515,7 +617,9 @@ app.use((req, res) => {
 app.use((error, req, res, next) => {
     console.error("SERVER ERROR:", error);
 
-    if (res.headersSent) return next(error);
+    if (res.headersSent) {
+        return next(error);
+    }
 
     res.status(500).json({
         success: false,
