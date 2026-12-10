@@ -7,35 +7,23 @@ require("dotenv").config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// =====================================
-// MIDDLEWARE
-// =====================================
+const SENSOR_STALE_TIME = 60 * 1000;
+const MAX_WATER_LEVEL = 200;
 
+// MIDDLEWARE
 app.use(cors());
 app.use(express.json({ limit: "10kb" }));
+app.use(express.static(path.join(__dirname, "../frontend")));
 
-app.use(express.static(
-    path.join(__dirname, "../frontend")
-));
-
-// Request logging
 app.use((req, res, next) => {
-    console.log(
-        `[${new Date().toISOString()}] ${req.method} ${req.url}`
-    );
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
     next();
 });
 
-// =====================================
 // FETCH WITH TIMEOUT
-// =====================================
-
 async function fetchWithTimeout(url, options = {}) {
     const controller = new AbortController();
-
-    const timeout = setTimeout(() => {
-        controller.abort();
-    }, 15000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
 
     try {
         return await fetch(url, {
@@ -43,30 +31,19 @@ async function fetchWithTimeout(url, options = {}) {
             signal: controller.signal
         });
     } catch (error) {
-        console.error("FETCH URL:", url);
         console.error("FETCH ERROR:", error.message);
-        console.error("FETCH CAUSE:", error.cause);
-
         throw error;
     } finally {
         clearTimeout(timeout);
     }
 }
 
-// =====================================
 // HOME
-// =====================================
-
 app.get("/", (req, res) => {
-    res.sendFile(
-        path.join(__dirname, "../frontend/index.html")
-    );
+    res.sendFile(path.join(__dirname, "../frontend/index.html"));
 });
 
-// =====================================
-// HEALTH CHECK
-// =====================================
-
+// HEALTH
 app.get("/api/health", (req, res) => {
     res.json({
         success: true,
@@ -77,10 +54,7 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-// =====================================
-// SENSOR DATA STORAGE
-// =====================================
-
+// SENSOR STORAGE
 let sensorData = {
     waterLevel: null,
     rainIntensity: null,
@@ -92,42 +66,46 @@ let sensorData = {
     source: "Waiting for ESP32"
 };
 
-// =====================================
-// SENSOR RISK CALCULATION
-// =====================================
-
-function calculateSensorRisk(level, rain) {
-
-    let risk = "LOW";
-    let alert = "NORMAL";
-
-    if (
-        level >= 140 ||
-        (level >= 100 && rain >= 70)
-    ) {
-        risk = "HIGH";
-        alert = "FLOOD_WARNING";
-    } else if (
-        level >= 80 ||
-        (level >= 50 && rain >= 50)
-    ) {
-        risk = "MEDIUM";
-        alert = "CAUTION";
+// SENSOR STATUS
+function getSensorStatus() {
+    if (!sensorData.lastUpdated) {
+        return {
+            connected: false,
+            status: "WAITING",
+            ageSeconds: null
+        };
     }
 
-    return { risk, alert };
+    const ageMilliseconds =
+        Date.now() - new Date(sensorData.lastUpdated).getTime();
+
+    const connected =
+        ageMilliseconds >= 0 &&
+        ageMilliseconds <= SENSOR_STALE_TIME;
+
+    return {
+        connected,
+        status: connected ? "LIVE" : "DATA STALE",
+        ageSeconds: Math.floor(ageMilliseconds / 1000)
+    };
 }
 
-// =====================================
-// RECEIVE ESP32 SENSOR DATA
-// =====================================
+// SENSOR RISK
+function calculateSensorRisk(level, rain) {
+    if (level >= 140 || (level >= 100 && rain >= 70)) {
+        return { risk: "HIGH", alert: "FLOOD_WARNING" };
+    }
 
+    if (level >= 80 || (level >= 50 && rain >= 50)) {
+        return { risk: "MEDIUM", alert: "CAUTION" };
+    }
+
+    return { risk: "LOW", alert: "NORMAL" };
+}
+
+// RECEIVE ESP32 DATA
 app.post("/api/sensor", (req, res) => {
-
-    console.log("ESP32 REQUEST:", req.body);
-
     try {
-
         const {
             waterLevel,
             rainIntensity,
@@ -146,10 +124,11 @@ app.post("/api/sensor", (req, res) => {
             values.some(value =>
                 value === undefined ||
                 value === null ||
+                value === "" ||
                 !Number.isFinite(Number(value))
             ) ||
             Number(waterLevel) < 0 ||
-            Number(waterLevel) > 200 ||
+            Number(waterLevel) > MAX_WATER_LEVEL ||
             Number(rainIntensity) < 0 ||
             Number(rainIntensity) > 100 ||
             Number(humidity) < 0 ||
@@ -157,7 +136,6 @@ app.post("/api/sensor", (req, res) => {
             Number(temperature) < -50 ||
             Number(temperature) > 100
         ) {
-
             return res.status(400).json({
                 success: false,
                 message: "Invalid sensor data"
@@ -182,6 +160,8 @@ app.post("/api/sensor", (req, res) => {
             source: "ESP32 Wokwi Simulation"
         };
 
+        console.log("SENSOR DATA UPDATED:", sensorData);
+
         return res.json({
             success: true,
             message: "Sensor data received successfully",
@@ -189,7 +169,6 @@ app.post("/api/sensor", (req, res) => {
         });
 
     } catch (error) {
-
         console.error("SENSOR API ERROR:", error);
 
         return res.status(500).json({
@@ -199,25 +178,30 @@ app.post("/api/sensor", (req, res) => {
     }
 });
 
-// =====================================
-// GET LATEST SENSOR DATA
-// =====================================
-
+// GET SENSOR DATA
 app.get("/api/sensor", (req, res) => {
+    res.json({
+        success: true,
+        data: sensorData,
+        connection: getSensorStatus()
+    });
+});
+
+// GET SENSOR STATUS
+app.get("/api/sensor/status", (req, res) => {
+    const status = getSensorStatus();
 
     res.json({
         success: true,
-        data: sensorData
+        connected: status.connected,
+        status: status.status,
+        ageSeconds: status.ageSeconds,
+        lastUpdated: sensorData.lastUpdated
     });
-
 });
 
-// =====================================
-// WEATHER FLOOD RISK CALCULATION
-// =====================================
-
+// WEATHER RISK
 function calculateFloodRisk(weatherData) {
-
     const currentRain =
         Number(weatherData.current.precipitation) || 0;
 
@@ -228,12 +212,10 @@ function calculateFloodRisk(weatherData) {
         (weatherData.daily.precipitation_sum || []).map(Number);
 
     const probabilities =
-        (weatherData.daily.precipitation_probability_max || [])
-            .map(Number);
+        (weatherData.daily.precipitation_probability_max || []).map(Number);
 
     const totalForecastRain = rainfall.reduce(
-        (total, value) => total + (value || 0),
-        0
+        (total, value) => total + (value || 0), 0
     );
 
     const maximumProbability = probabilities.length
@@ -241,7 +223,6 @@ function calculateFloodRisk(weatherData) {
         : 0;
 
     let score = 0;
-
     score += Math.min(currentRain * 4, 30);
     score += Math.min(totalForecastRain * 2, 30);
     score += humidity * 0.15;
@@ -251,11 +232,8 @@ function calculateFloodRisk(weatherData) {
 
     let level = "LOW";
 
-    if (score >= 60) {
-        level = "HIGH";
-    } else if (score >= 30) {
-        level = "MEDIUM";
-    }
+    if (score >= 60) level = "HIGH";
+    else if (score >= 30) level = "MEDIUM";
 
     return {
         score,
@@ -268,12 +246,8 @@ function calculateFloodRisk(weatherData) {
     };
 }
 
-// =====================================
-// GET WEATHER DATA
-// =====================================
-
+// WEATHER DATA
 async function getWeatherData(latitude, longitude) {
-
     const weatherURL =
         `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
         "&current=temperature_2m,relative_humidity_2m,apparent_temperature," +
@@ -285,9 +259,7 @@ async function getWeatherData(latitude, longitude) {
     const response = await fetchWithTimeout(weatherURL);
 
     if (!response.ok) {
-        throw new Error(
-            `Weather service returned HTTP ${response.status}`
-        );
+        throw new Error(`Weather service HTTP ${response.status}`);
     }
 
     const data = await response.json();
@@ -299,17 +271,12 @@ async function getWeatherData(latitude, longitude) {
     return data;
 }
 
-// =====================================
 // REVERSE GEOCODING
-// =====================================
-
 async function getLocationName(latitude, longitude) {
-
     const geoURL =
         `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=14&addressdetails=1`;
 
     try {
-
         const response = await fetchWithTimeout(geoURL, {
             headers: {
                 "User-Agent": "AquaShieldAI/1.0 (weather application)"
@@ -317,9 +284,7 @@ async function getLocationName(latitude, longitude) {
         });
 
         if (!response.ok) {
-            throw new Error(
-                `Location service HTTP ${response.status}`
-            );
+            throw new Error(`Location service HTTP ${response.status}`);
         }
 
         const geoData = await response.json();
@@ -335,28 +300,18 @@ async function getLocationName(latitude, longitude) {
             "GPS Location";
 
         const district =
-            address.state_district ||
-            address.county ||
-            "";
+            address.state_district || address.county || "";
 
         const state = address.state || "";
         const country = address.country || "India";
 
         const parts = [city];
 
-        if (
-            district &&
-            district.toLowerCase() !== city.toLowerCase()
-        ) {
+        if (district && district.toLowerCase() !== city.toLowerCase()) {
             parts.push(district);
         }
 
-        if (
-            state &&
-            !parts.some(
-                item => item.toLowerCase() === state.toLowerCase()
-            )
-        ) {
+        if (!parts.some(item => item.toLowerCase() === state.toLowerCase()) && state) {
             parts.push(state);
         }
 
@@ -366,8 +321,7 @@ async function getLocationName(latitude, longitude) {
         };
 
     } catch (error) {
-
-        console.error("REVERSE GEOCODING ERROR:", error);
+        console.error("REVERSE GEOCODING ERROR:", error.message);
 
         return {
             city: "GPS Location",
@@ -376,23 +330,16 @@ async function getLocationName(latitude, longitude) {
     }
 }
 
-// =====================================
 // WEATHER API
-// =====================================
-
 app.get("/api/weather", async (req, res) => {
-
     try {
-
         const { city, lat, lon } = req.query;
 
         let latitude;
         let longitude;
         let location = {};
 
-        // GPS LOCATION
         if (lat !== undefined || lon !== undefined) {
-
             latitude = Number(lat);
             longitude = Number(lon);
 
@@ -410,10 +357,7 @@ app.get("/api/weather", async (req, res) => {
                 });
             }
 
-            const detected = await getLocationName(
-                latitude,
-                longitude
-            );
+            const detected = await getLocationName(latitude, longitude);
 
             location = {
                 city: detected.city,
@@ -422,11 +366,8 @@ app.get("/api/weather", async (req, res) => {
                 longitude,
                 location_source: "Browser geolocation"
             };
-        }
 
-        // CITY SEARCH
-        else if (city && city.trim()) {
-
+        } else if (city && city.trim()) {
             const geoURL =
                 "https://geocoding-api.open-meteo.com/v1/search?name=" +
                 encodeURIComponent(city.trim()) +
@@ -435,9 +376,7 @@ app.get("/api/weather", async (req, res) => {
             const geoResponse = await fetchWithTimeout(geoURL);
 
             if (!geoResponse.ok) {
-                throw new Error(
-                    `Geocoding service HTTP ${geoResponse.status}`
-                );
+                throw new Error(`Geocoding service HTTP ${geoResponse.status}`);
             }
 
             const geoData = await geoResponse.json();
@@ -461,29 +400,20 @@ app.get("/api/weather", async (req, res) => {
                 longitude,
                 location_source: "City search"
             };
-        }
 
-        else {
-
+        } else {
             return res.status(400).json({
                 success: false,
                 message: "Please provide a city or GPS coordinates"
             });
         }
 
-        // FETCH WEATHER
-        const weatherData = await getWeatherData(
-            latitude,
-            longitude
-        );
-
+        const weatherData = await getWeatherData(latitude, longitude);
         const risk = calculateFloodRisk(weatherData);
 
         return res.json({
-
             success: true,
             location,
-
             current: {
                 temperature: weatherData.current.temperature_2m,
                 feels_like: weatherData.current.apparent_temperature,
@@ -494,75 +424,51 @@ app.get("/api/weather", async (req, res) => {
                 weather_code: weatherData.current.weather_code,
                 time: weatherData.current.time
             },
-
             forecast: weatherData.daily,
             risk,
             source: "Open-Meteo"
-
         });
 
     } catch (error) {
-
-        console.error("================================");
         console.error("WEATHER API ERROR:", error);
-        console.error("ERROR MESSAGE:", error.message);
-        console.error("ERROR CAUSE:", error.cause);
-        console.error("================================");
 
         return res.status(500).json({
             success: false,
             message: "Unable to fetch weather data.",
-            debug: error.message,
-            cause: error.cause?.message || null
+            debug: error.message
         });
     }
 });
 
-// =====================================
 // 404 HANDLER
-// =====================================
-
 app.use((req, res) => {
-
     res.status(404).json({
         success: false,
         message: "API route not found"
     });
-
 });
 
-// =====================================
 // GLOBAL ERROR HANDLER
-// =====================================
-
 app.use((error, req, res, next) => {
-
     console.error("SERVER ERROR:", error);
 
-    if (res.headersSent) {
-        return next(error);
-    }
+    if (res.headersSent) return next(error);
 
     res.status(500).json({
         success: false,
         message: "Internal server error"
     });
-
 });
 
-// =====================================
 // START SERVER
-// =====================================
-
 app.listen(PORT, "0.0.0.0", () => {
-
     console.log("----------------------------------");
     console.log("       AQUASHIELD AI SERVER");
     console.log("----------------------------------");
-    console.log(`Server: http://localhost:${PORT}`);
+    console.log(`Server running on port ${PORT}`);
     console.log("Weather API: /api/weather");
     console.log("Sensor API: /api/sensor");
+    console.log("Sensor Status: /api/sensor/status");
     console.log("Health API: /api/health");
     console.log("----------------------------------");
-
 });
