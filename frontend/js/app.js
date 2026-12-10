@@ -26,11 +26,12 @@ const HISTORY_STORAGE_KEY = "aquashield_weather_history_v1";
 const MAX_HISTORY_RECORDS = 100;
 
 // SENSOR SETTINGS
-const SENSOR_API_URL =
-    "https://aquashield-ai-stc4.onrender.com/api/sensor";
+// Use the same origin that serves the dashboard and backend.
+// This works on Render and on localhost without changing URLs.
+const API_BASE_URL = window.location.origin;
 
-const SENSOR_STATUS_URL =
-    "https://aquashield-ai-stc4.onrender.com/api/sensor/status";
+const SENSOR_API_URL = `${API_BASE_URL}/api/sensor`;
+const SENSOR_STATUS_URL = `${API_BASE_URL}/api/sensor/status`;
 
 const SENSOR_REFRESH_INTERVAL = 5000;
 const SENSOR_REQUEST_TIMEOUT = 20000;
@@ -166,7 +167,7 @@ async function loadWeather() {
 
     try {
         const data = await getJSON(
-            `/api/weather?city=${encodeURIComponent(city)}`
+            `${API_BASE_URL}/api/weather?city=${encodeURIComponent(city)}`
         );
 
         updateDashboard(data);
@@ -212,9 +213,18 @@ function loadCurrentLocation() {
             const lat = position.coords.latitude;
             const lon = position.coords.longitude;
 
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+                showStatus("locationStatus", "Your browser returned invalid location coordinates.");
+                if (button) {
+                    button.disabled = false;
+                    button.textContent = "📍 Use My Current Location";
+                }
+                return;
+            }
+
             try {
                 const data = await getJSON(
-                    `/api/weather?lat=${lat}&lon=${lon}`
+                    `${API_BASE_URL}/api/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
                 );
 
                 updateDashboard(data);
@@ -260,8 +270,10 @@ function loadCurrentLocation() {
         },
 
         {
-            enableHighAccuracy: true,
-            timeout: 15000,
+            // High accuracy is not required for a weather dashboard.
+            // A cached position is acceptable and helps avoid long waits.
+            enableHighAccuracy: false,
+            timeout: 30000,
             maximumAge: 300000
         }
     );
@@ -1360,7 +1372,11 @@ function toggleDarkMode() {
 
 async function checkBackend() {
     try {
-        const response = await fetch("/api/health");
+        const response = await fetch(`${API_BASE_URL}/api/health`, {
+            method: "GET",
+            cache: "no-store",
+            headers: { "Accept": "application/json" }
+        });
 
         if (!response.ok) {
             throw new Error("Backend unavailable");
