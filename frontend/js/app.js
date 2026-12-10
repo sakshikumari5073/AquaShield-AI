@@ -9,8 +9,11 @@ let riskChart = null;
 let historyRiskChart = null;
 let latestReport = null;
 let totalReports = 0;
+
 let sensorRefreshTimer = null;
 let sensorFetchInProgress = false;
+let latestSensorData = null;
+let sensorApiOnline = false;
 
 const $ = id => document.getElementById(id);
 
@@ -24,7 +27,7 @@ const SENSOR_API_URL =
 
 const SENSOR_REFRESH_INTERVAL = 5000;
 const SENSOR_STALE_LIMIT = 60 * 1000;
-const SENSOR_REQUEST_TIMEOUT = 25000;
+const SENSOR_REQUEST_TIMEOUT = 15000;
 
 
 // ==========================================
@@ -289,7 +292,12 @@ function updateDashboard(data) {
 
     if (riskElement) {
         riskElement.classList.remove("low", "medium", "high");
-        riskElement.classList.add(String(risk.level).toLowerCase());
+
+        const level = String(risk.level).toLowerCase();
+
+        if (["low", "medium", "high"].includes(level)) {
+            riskElement.classList.add(level);
+        }
     }
 
     setText("riskRainfall", `${formatNumber(risk.forecast_rainfall)} mm`);
@@ -579,6 +587,7 @@ function updateSensorDashboard(data) {
 
     if (!hasSensorData || !data.lastUpdated) {
         setText("sensorConnectionStatus", "Waiting for ESP32");
+
         setText("sensorWaterLevel", "-- cm");
         setText("sensorRain", "-- %");
         setText("sensorTemperature", "-- °C");
@@ -596,6 +605,7 @@ function updateSensorDashboard(data) {
     }
 
     const updateDate = new Date(data.lastUpdated);
+
     const validDate = Number.isFinite(updateDate.getTime());
 
     const ageMilliseconds = validDate
@@ -607,24 +617,46 @@ function updateSensorDashboard(data) {
         ageMilliseconds >= -30000 &&
         ageMilliseconds <= SENSOR_STALE_LIMIT;
 
-    setText(
-        "sensorConnectionStatus",
-        isFresh ? "Connected" : "Data Stale"
-    );
+    // CONNECTION STATUS
+    if (!sensorApiOnline) {
+        setText("sensorConnectionStatus", "Disconnected");
 
-    setText(
-        "sensorStatusMessage",
-        isFresh
-            ? "Live sensor data received successfully from Wokwi ESP32."
-            : "Last sensor reading is available, but a recent update has not been received. Check Wokwi simulation."
-    );
+    } else if (isFresh) {
+        setText("sensorConnectionStatus", "Connected");
 
+    } else {
+        setText("sensorConnectionStatus", "Data Stale");
+    }
+
+    // STATUS MESSAGE
+    if (isFresh && sensorApiOnline) {
+        setText(
+            "sensorStatusMessage",
+            "Live sensor data received successfully from Wokwi ESP32."
+        );
+
+    } else if (sensorApiOnline) {
+        setText(
+            "sensorStatusMessage",
+            "Backend is reachable, but the latest sensor reading is old. Check Wokwi simulation."
+        );
+
+    } else {
+        setText(
+            "sensorStatusMessage",
+            "Unable to contact sensor server."
+        );
+    }
+
+    // SENSOR VALUES
     setText("sensorWaterLevel", `${formatNumber(data.waterLevel)} cm`);
     setText("sensorRain", `${formatNumber(data.rainIntensity, 0)} %`);
     setText("sensorTemperature", `${formatNumber(data.temperature)} °C`);
     setText("sensorHumidity", `${formatNumber(data.humidity)} %`);
 
+    // SENSOR RISK
     const risk = String(data.risk || "WAITING").toUpperCase();
+
     setText("sensorRisk", risk);
 
     const riskElement = $("sensorRisk");
@@ -637,8 +669,10 @@ function updateSensorDashboard(data) {
         }
     }
 
+    // SENSOR ALERT
     setText("sensorAlert", data.alert || "NORMAL");
 
+    // LAST UPDATED TIME
     setText(
         "sensorLastUpdated",
         validDate ? updateDate.toLocaleString("en-IN") : "--"
@@ -665,6 +699,10 @@ async function loadSensorData() {
         const response = await fetch(SENSOR_API_URL, {
             method: "GET",
             cache: "no-store",
+            headers: {
+                "Accept": "application/json",
+                "Cache-Control": "no-cache"
+            },
             signal: controller.signal
         });
 
@@ -680,10 +718,19 @@ async function loadSensorData() {
             );
         }
 
-        updateSensorDashboard(result.data);
+        // API IS REACHABLE
+        sensorApiOnline = true;
+
+        // SAVE LATEST DATA
+        latestSensorData = result.data;
+
+        // UPDATE DASHBOARD
+        updateSensorDashboard(latestSensorData);
 
     } catch (error) {
         console.error("Sensor Fetch Error:", error);
+
+        sensorApiOnline = false;
 
         setText("sensorConnectionStatus", "Disconnected");
 
@@ -702,7 +749,18 @@ async function loadSensorData() {
 
 
 // ==========================================
-// 11. AUTOMATIC SENSOR REFRESH
+// 11. CHECK SENSOR DATA FRESHNESS
+// ==========================================
+
+function checkSensorFreshness() {
+    if (!latestSensorData) return;
+
+    updateSensorDashboard(latestSensorData);
+}
+
+
+// ==========================================
+// 12. AUTOMATIC SENSOR REFRESH
 // ==========================================
 
 function startSensorMonitoring() {
@@ -710,16 +768,23 @@ function startSensorMonitoring() {
         clearInterval(sensorRefreshTimer);
     }
 
+    // FIRST API REQUEST
     loadSensorData();
 
+    // FETCH NEW DATA EVERY 5 SECONDS
     sensorRefreshTimer = setInterval(() => {
         loadSensorData();
     }, SENSOR_REFRESH_INTERVAL);
+
+    // CHECK FRESHNESS EVERY 5 SECONDS
+    setInterval(() => {
+        checkSensorFreshness();
+    }, 5000);
 }
 
 
 // ==========================================
-// 12. HISTORICAL WEATHER RECORDS
+// 13. HISTORICAL WEATHER RECORDS
 // ==========================================
 
 function getWeatherHistory() {
@@ -802,7 +867,7 @@ function saveWeatherHistory(data) {
 
 
 // ==========================================
-// 13. HISTORICAL RISK TREND CHART
+// 14. HISTORICAL RISK TREND CHART
 // ==========================================
 
 function renderHistoryTrendChart() {
@@ -906,7 +971,7 @@ function renderHistoryTrendChart() {
 
 
 // ==========================================
-// 14. RENDER HISTORY TABLE AND STATISTICS
+// 15. RENDER HISTORY TABLE AND STATISTICS
 // ==========================================
 
 function renderWeatherHistory() {
@@ -1012,7 +1077,7 @@ function renderWeatherHistory() {
 
 
 // ==========================================
-// 15. DOWNLOAD HISTORY CSV
+// 16. DOWNLOAD HISTORY CSV
 // ==========================================
 
 function exportWeatherHistory() {
@@ -1091,7 +1156,7 @@ function exportWeatherHistory() {
 
 
 // ==========================================
-// 16. CLEAR HISTORY
+// 17. CLEAR HISTORY
 // ==========================================
 
 function clearWeatherHistory() {
@@ -1126,7 +1191,7 @@ function clearWeatherHistory() {
 
 
 // ==========================================
-// 17. RISK SCORE EXPLANATION
+// 18. RISK SCORE EXPLANATION
 // ==========================================
 
 function getRiskExplanation(score) {
@@ -1145,7 +1210,7 @@ function getRiskExplanation(score) {
 
 
 // ==========================================
-// 18. GENERATE PROFESSIONAL REPORT
+// 19. GENERATE PROFESSIONAL REPORT
 // ==========================================
 
 function generateReport() {
@@ -1258,7 +1323,7 @@ function generateReport() {
 
 
 // ==========================================
-// 19. DOWNLOAD PROFESSIONAL CSV REPORT
+// 20. DOWNLOAD PROFESSIONAL CSV REPORT
 // ==========================================
 
 function downloadReport() {
@@ -1321,7 +1386,7 @@ function downloadReport() {
 
 
 // ==========================================
-// 20. DARK MODE
+// 21. DARK MODE
 // ==========================================
 
 function toggleDarkMode() {
@@ -1341,7 +1406,7 @@ function toggleDarkMode() {
 
 
 // ==========================================
-// 21. BACKEND HEALTH CHECK
+// 22. BACKEND HEALTH CHECK
 // ==========================================
 
 async function checkBackend() {
@@ -1368,7 +1433,7 @@ async function checkBackend() {
 
 
 // ==========================================
-// 22. INITIALIZE APPLICATION
+// 23. INITIALIZE APPLICATION
 // ==========================================
 
 document.addEventListener("DOMContentLoaded", () => {
