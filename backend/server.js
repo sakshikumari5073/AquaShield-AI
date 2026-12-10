@@ -14,6 +14,17 @@ const PORT = process.env.PORT || 3000;
 const SENSOR_STALE_TIME = 60 * 1000;
 const MAX_WATER_LEVEL = 200;
 
+// Weather cache: 10 minutes
+const WEATHER_CACHE_TTL = 10 * 60 * 1000;
+
+// Retry configuration for rate limits
+const WEATHER_RETRY_DELAY = 3000;
+const WEATHER_MAX_RETRIES = 1;
+
+// Weather storage
+const weatherCache = new Map();
+const pendingWeatherRequests = new Map();
+
 // =====================================
 // MIDDLEWARE
 // =====================================
@@ -45,7 +56,7 @@ async function fetchWithTimeout(
         controller.abort();
     }, 15000);
 
-    console.log(`[WEATHER DEBUG] ${serviceName}: request started`);
+    console.log(`[API DEBUG] ${serviceName}: request started`);
 
     try {
         const response = await fetch(url, {
@@ -54,7 +65,7 @@ async function fetchWithTimeout(
         });
 
         console.log(
-            `[WEATHER DEBUG] ${serviceName}: HTTP ${response.status} (${Date.now() - startedAt} ms)`
+            `[API DEBUG] ${serviceName}: HTTP ${response.status} (${Date.now() - startedAt} ms)`
         );
 
         return response;
@@ -62,21 +73,14 @@ async function fetchWithTimeout(
     } catch (error) {
         const cause = error.cause;
 
-        console.error(`[WEATHER DEBUG] ${serviceName}: request failed`, {
+        console.error(`[API DEBUG] ${serviceName}: request failed`, {
             name: error.name,
             message: error.message,
             timedOut,
             durationMs: Date.now() - startedAt,
             causeName: cause?.name || null,
             causeMessage: cause?.message || null,
-            causeCode: cause?.code || null,
-            nestedErrors: Array.isArray(cause?.errors)
-                ? cause.errors.map(item => ({
-                    name: item.name,
-                    message: item.message,
-                    code: item.code
-                }))
-                : []
+            causeCode: cause?.code || null
         });
 
         throw error;
@@ -336,39 +340,142 @@ function calculateFloodRisk(weatherData) {
 }
 
 // =====================================
-// WEATHER DATA
+// WEATHER REQUEST WITH RETRY
 // =====================================
 
-async function getWeatherData(latitude, longitude) {
-    const weatherURL =
-        `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
-        "&current=temperature_2m,relative_humidity_2m,apparent_temperature," +
-        "precipitation,rain,showers,weather_code,wind_speed_10m" +
-        "&daily=precipitation_sum,precipitation_probability_max," +
-        "temperature_2m_max,temperature_2m_min" +
-        "&timezone=auto&forecast_days=7";
+function delay(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
 
-    console.log("[WEATHER DEBUG] Forecast URL:", weatherURL);
+async function fetchWeatherWithRetry(weatherURL) {
+    for (let attempt = 0; attempt <= WEATHER_MAX_RETRIES; attempt++) {
+        const response = await fetchWithTimeout(
+            weatherURL,
+            {},
+            "Open-Meteo Forecast"
+        );
 
-    const response = await fetchWithTimeout(
-        weatherURL,
-        {},
-        "Open-Meteo Forecast"
-    );
+        if (response.ok) {
+            return response;
+        }
 
-    if (!response.ok) {
+        if (
+            response.status === 429 &&
+            attempt < WEATHER_MAX_RETRIES
+        ) {
+            console.warn(
+                `[WEATHER] Rate limited. Retrying after ${WEATHER_RETRY_DELAY} ms`
+            );
+
+            await delay(WEATHER_RETRY_DELAY);
+            continue;
+        }
+
+        if (response.status === 429) {
+            throw new Error(
+                "Weather service is temporarily rate limited (HTTP 429). Please try again later."
+            );
+        }
+
         throw new Error(`Weather service HTTP ${response.status}`);
     }
 
-    const data = await response.json();
+    throw new Error("Weather service unavailable");
+}
 
-    if (!data.current || !data.daily) {
-        throw new Error("Invalid weather API response");
+// =====================================
+// WEATHER DATA WITH CACHE
+// =====================================
+
+async function getWeatherData(latitude, longitude) {
+    const cacheKey =
+        `${Number(latitude).toFixed(3)},${Number(longitude).toFixed(3)}`;
+
+    // Check cache first
+    const cached = weatherCache.get(cacheKey);
+
+    if (
+        cached &&
+        Date.now() - cached.timestamp < WEATHER_CACHE_TTL
+    ) {
+        console.log("[WEATHER CACHE] Using cached weather data");
+
+        return {
+            data: cached.data,
+            cacheStatus: "HIT"
+        };
     }
 
-    console.log("[WEATHER DEBUG] Forecast data received successfully");
+    // Prevent duplicate requests for same location
+    if (pendingWeatherRequests.has(cacheKey)) {
+        console.log("[WEATHER CACHE] Reusing pending request");
 
-    return data;
+        const data = await pendingWeatherRequests.get(cacheKey);
+
+        return {
+            data,
+            cacheStatus: "SHARED"
+        };
+    }
+
+    const requestPromise = (async () => {
+        const weatherURL =
+            `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature," +
+            "precipitation,rain,showers,weather_code,wind_speed_10m" +
+            "&daily=precipitation_sum,precipitation_probability_max," +
+            "temperature_2m_max,temperature_2m_min" +
+            "&timezone=auto&forecast_days=7";
+
+        console.log("[WEATHER DEBUG] Forecast URL:", weatherURL);
+
+        const response = await fetchWeatherWithRetry(weatherURL);
+
+        const data = await response.json();
+
+        if (!data.current || !data.daily) {
+            throw new Error("Invalid weather API response");
+        }
+
+        // Store successful response
+        weatherCache.set(cacheKey, {
+            data,
+            timestamp: Date.now()
+        });
+
+        console.log("[WEATHER CACHE] Fresh weather data saved");
+
+        return data;
+    })();
+
+    pendingWeatherRequests.set(cacheKey, requestPromise);
+
+    try {
+        const data = await requestPromise;
+
+        return {
+            data,
+            cacheStatus: "MISS"
+        };
+
+    } catch (error) {
+        // Use expired cache only if fresh request fails
+        if (cached) {
+            console.warn(
+                "[WEATHER CACHE] API failed. Using expired cached data."
+            );
+
+            return {
+                data: cached.data,
+                cacheStatus: "STALE"
+            };
+        }
+
+        throw error;
+
+    } finally {
+        pendingWeatherRequests.delete(cacheKey);
+    }
 }
 
 // =====================================
@@ -547,11 +654,12 @@ app.get("/api/weather", async (req, res) => {
         }
 
         // FETCH WEATHER
-        const weatherData = await getWeatherData(
+        const weatherResult = await getWeatherData(
             latitude,
             longitude
         );
 
+        const weatherData = weatherResult.data;
         const risk = calculateFloodRisk(weatherData);
 
         console.log("[WEATHER DEBUG] Weather request completed successfully");
@@ -573,7 +681,8 @@ app.get("/api/weather", async (req, res) => {
 
             forecast: weatherData.daily,
             risk,
-            source: "Open-Meteo"
+            source: "Open-Meteo",
+            cache: weatherResult.cacheStatus
         });
 
     } catch (error) {
@@ -582,18 +691,16 @@ app.get("/api/weather", async (req, res) => {
             message: error.message,
             causeName: error.cause?.name || null,
             causeMessage: error.cause?.message || null,
-            causeCode: error.cause?.code || null,
-            nestedErrors: Array.isArray(error.cause?.errors)
-                ? error.cause.errors.map(item => ({
-                    message: item.message,
-                    code: item.code
-                }))
-                : []
+            causeCode: error.cause?.code || null
         });
 
-        return res.status(500).json({
+        const isRateLimited = error.message.includes("429");
+
+        return res.status(isRateLimited ? 503 : 500).json({
             success: false,
-            message: "Unable to fetch weather data.",
+            message: isRateLimited
+                ? "Weather service is temporarily busy. Please try again later."
+                : "Unable to fetch weather data.",
             debug: error.message
         });
     }
@@ -640,5 +747,6 @@ app.listen(PORT, "0.0.0.0", () => {
     console.log("Sensor API: /api/sensor");
     console.log("Sensor Status: /api/sensor/status");
     console.log("Health API: /api/health");
+    console.log("Weather Cache: 10 minutes");
     console.log("----------------------------------");
 });
