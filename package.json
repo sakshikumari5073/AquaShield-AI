@@ -5,8 +5,8 @@
   "description": "Software-based Flood Monitoring and Early Warning Platform",
   "main": "backend/server.js",
   "scripts": {
-    "start": "node backend/server.js",
-    "dev": "nodemon backend/server.js"
+    "start": "node --dns-result-order=ipv4first backend/server.js",
+    "dev": "nodemon --dns-result-order=ipv4first backend/server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
