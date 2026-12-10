@@ -1,6 +1,7 @@
 
 // ==========================================
-// AQUASHIELD AI - COMPLETE FRONTEND APPLICATION
+// AQUASHIELD AI - COMPLETE FRONTEND
+// Corrected Sensor Monitoring Version
 // ==========================================
 
 // GLOBAL VARIABLES
@@ -11,9 +12,12 @@ let latestReport = null;
 let totalReports = 0;
 
 let sensorRefreshTimer = null;
+let freshnessTimer = null;
 let sensorFetchInProgress = false;
+
 let latestSensorData = null;
 let sensorApiOnline = false;
+let sensorConnectionStatus = "WAITING";
 
 const $ = id => document.getElementById(id);
 
@@ -25,9 +29,11 @@ const MAX_HISTORY_RECORDS = 100;
 const SENSOR_API_URL =
     "https://aquashield-ai-stc4.onrender.com/api/sensor";
 
+const SENSOR_STATUS_URL =
+    "https://aquashield-ai-stc4.onrender.com/api/sensor/status";
+
 const SENSOR_REFRESH_INTERVAL = 5000;
-const SENSOR_STALE_LIMIT = 60 * 1000;
-const SENSOR_REQUEST_TIMEOUT = 15000;
+const SENSOR_REQUEST_TIMEOUT = 20000;
 
 
 // ==========================================
@@ -48,23 +54,47 @@ function formatNumber(value, decimals = 1) {
     return Number.isFinite(number) ? number.toFixed(decimals) : "--";
 }
 
-async function getJSON(url) {
-    const response = await fetch(url);
-    let data;
+async function fetchJSON(url, timeoutMs = SENSOR_REQUEST_TIMEOUT) {
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-        data = await response.json();
-    } catch {
-        throw new Error("Invalid response received from server.");
-    }
+        const response = await fetch(url, {
+            method: "GET",
+            cache: "no-store",
+            headers: {
+                "Accept": "application/json",
+                "Cache-Control": "no-cache"
+            },
+            signal: controller.signal
+        });
 
-    if (!response.ok || !data.success) {
-        throw new Error(
-            data.message || `Request failed (${response.status})`
-        );
-    }
+        let data;
 
-    return data;
+        try {
+            data = await response.json();
+        } catch {
+            throw new Error("Invalid server response.");
+        }
+
+        if (!response.ok) {
+            throw new Error(data.message || `HTTP ${response.status}`);
+        }
+
+        if (!data.success) {
+            throw new Error(data.message || "API request failed.");
+        }
+
+        return data;
+
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+async function getJSON(url) {
+    return fetchJSON(url);
 }
 
 
@@ -146,7 +176,7 @@ async function loadWeather() {
 
     } catch (error) {
         console.error("Weather Search Error:", error);
-        showStatus("weatherStatus", error.message || "Unable to load weather.");
+        showStatus("weatherStatus", error.message);
 
     } finally {
         if (button) {
@@ -163,10 +193,7 @@ async function loadWeather() {
 
 function loadCurrentLocation() {
     if (!navigator.geolocation) {
-        showStatus(
-            "locationStatus",
-            "Geolocation is not supported by this browser."
-        );
+        showStatus("locationStatus", "Geolocation is not supported.");
         return;
     }
 
@@ -204,11 +231,7 @@ function loadCurrentLocation() {
 
             } catch (error) {
                 console.error("GPS Weather Error:", error);
-
-                showStatus(
-                    "locationStatus",
-                    error.message || "Unable to fetch location weather."
-                );
+                showStatus("locationStatus", error.message);
 
             } finally {
                 if (button) {
@@ -219,17 +242,16 @@ function loadCurrentLocation() {
         },
 
         error => {
-            let message = "Unable to access your location.";
+            const messages = {
+                1: "Location permission was denied.",
+                2: "Your location is unavailable.",
+                3: "Location request timed out."
+            };
 
-            if (error.code === 1) {
-                message = "Location permission was denied.";
-            } else if (error.code === 2) {
-                message = "Your location is unavailable.";
-            } else if (error.code === 3) {
-                message = "Location request timed out.";
-            }
-
-            showStatus("locationStatus", message);
+            showStatus(
+                "locationStatus",
+                messages[error.code] || "Unable to access your location."
+            );
 
             if (button) {
                 button.disabled = false;
@@ -247,7 +269,7 @@ function loadCurrentLocation() {
 
 
 // ==========================================
-// 3. UPDATE COMPLETE WEATHER DASHBOARD
+// 3. WEATHER DASHBOARD
 // ==========================================
 
 function updateDashboard(data) {
@@ -262,15 +284,11 @@ function updateDashboard(data) {
     const current = data.current;
     const risk = data.risk;
 
-    setText(
-        "locationName",
-        `${data.location.city}, ${data.location.country}`
-    );
+    setText("locationName",
+        `${data.location.city}, ${data.location.country}`);
 
-    setText(
-        "weatherDescription",
-        getWeatherDescription(Number(current.weather_code))
-    );
+    setText("weatherDescription",
+        getWeatherDescription(Number(current.weather_code)));
 
     setText("temperature", `${formatNumber(current.temperature)} °C`);
     setText("feelsLike", `${formatNumber(current.feels_like)} °C`);
@@ -283,7 +301,7 @@ function updateDashboard(data) {
         current.time ? new Date(current.time).toLocaleString("en-IN") : "--"
     );
 
-    // WEATHER RISK
+    // WEATHER RISK - SEPARATE FROM SENSOR RISK
     setText("riskLevel", risk.level);
     setText("riskScore", `${risk.score}/100`);
     setText("riskAssessment", risk.assessment_type);
@@ -314,10 +332,7 @@ function updateDashboard(data) {
     latestReport = null;
 
     const downloadButton = $("downloadReportBtn");
-
-    if (downloadButton) {
-        downloadButton.disabled = true;
-    }
+    if (downloadButton) downloadButton.disabled = true;
 
     showStatus(
         "reportStatus",
@@ -338,7 +353,7 @@ function updateDashboard(data) {
 
 
 // ==========================================
-// 4. SEVEN DAY WEATHER FORECAST
+// 4. WEATHER FORECAST
 // ==========================================
 
 function updateForecast(forecast) {
@@ -378,7 +393,7 @@ function updateForecast(forecast) {
 
 
 // ==========================================
-// 5. FLOOD RISK ANALYTICS CHART
+// 5. WEATHER RISK CHART
 // ==========================================
 
 function updateRiskChart(forecast) {
@@ -386,11 +401,6 @@ function updateRiskChart(forecast) {
 
     if (!canvas || typeof Chart === "undefined") return;
     if (!forecast || !forecast.time) return;
-
-    const labels = forecast.time.map(formatDate);
-    const rainfall = forecast.precipitation_sum || [];
-    const probabilities =
-        forecast.precipitation_probability_max || [];
 
     if (riskChart) {
         riskChart.destroy();
@@ -401,19 +411,19 @@ function updateRiskChart(forecast) {
         type: "line",
 
         data: {
-            labels,
+            labels: forecast.time.map(formatDate),
 
             datasets: [
                 {
                     label: "Rainfall (mm)",
-                    data: rainfall,
+                    data: forecast.precipitation_sum || [],
                     borderWidth: 3,
                     tension: 0.35,
                     yAxisID: "rainAxis"
                 },
                 {
                     label: "Rain Probability (%)",
-                    data: probabilities,
+                    data: forecast.precipitation_probability_max || [],
                     borderWidth: 2,
                     borderDash: [5, 5],
                     tension: 0.35,
@@ -432,9 +442,7 @@ function updateRiskChart(forecast) {
             },
 
             plugins: {
-                legend: {
-                    display: true
-                }
+                legend: { display: true }
             },
 
             scales: {
@@ -442,7 +450,6 @@ function updateRiskChart(forecast) {
                     type: "linear",
                     position: "left",
                     beginAtZero: true,
-
                     title: {
                         display: true,
                         text: "Rainfall (mm)"
@@ -454,12 +461,10 @@ function updateRiskChart(forecast) {
                     position: "right",
                     beginAtZero: true,
                     max: 100,
-
                     title: {
                         display: true,
                         text: "Rain Probability (%)"
                     },
-
                     grid: {
                         drawOnChartArea: false
                     }
@@ -506,8 +511,7 @@ function updateAlertCenter(data) {
     if (risk.level === "HIGH") {
         alerts.push({
             title: "High Estimated Weather Risk",
-            message:
-                "The illustrative weather-based score is high. Check local official advisories."
+            message: "The illustrative weather-based score is high. Check local official advisories."
         });
 
     } else if (risk.level === "MEDIUM") {
@@ -519,16 +523,14 @@ function updateAlertCenter(data) {
     } else {
         alerts.push({
             title: "Low Estimated Weather Risk",
-            message:
-                "The current software estimate indicates a low risk level."
+            message: "The current software estimate indicates a low risk level."
         });
     }
 
     if (Number(data.current.precipitation) > 0) {
         alerts.push({
             title: "Precipitation Detected",
-            message:
-                `${data.current.precipitation} mm precipitation is currently reported.`
+            message: `${data.current.precipitation} mm precipitation is currently reported.`
         });
     }
 
@@ -568,7 +570,53 @@ function updateReportSummary(data) {
 
 
 // ==========================================
-// 9. LIVE ESP32 SENSOR DATA
+// 9. SENSOR STATUS DISPLAY
+// ==========================================
+
+function updateSensorConnectionDisplay(status) {
+    sensorConnectionStatus = String(status || "WAITING").toUpperCase();
+
+    const labels = {
+        LIVE: "LIVE",
+        "DATA STALE": "DATA STALE",
+        WAITING: "WAITING",
+        DISCONNECTED: "DISCONNECTED"
+    };
+
+    setText(
+        "sensorConnectionStatus",
+        labels[sensorConnectionStatus] || sensorConnectionStatus
+    );
+
+    if (sensorConnectionStatus === "LIVE") {
+        setText(
+            "sensorStatusMessage",
+            "Live sensor data received successfully from Wokwi ESP32 simulation."
+        );
+
+    } else if (sensorConnectionStatus === "DATA STALE") {
+        setText(
+            "sensorStatusMessage",
+            "Backend is reachable, but no recent sensor update was received. Check that Wokwi simulation is running."
+        );
+
+    } else if (sensorConnectionStatus === "WAITING") {
+        setText(
+            "sensorStatusMessage",
+            "Waiting for ESP32 simulation to send sensor readings."
+        );
+
+    } else {
+        setText(
+            "sensorStatusMessage",
+            "Unable to contact sensor server. Retrying automatically."
+        );
+    }
+}
+
+
+// ==========================================
+// 10. SENSOR DATA DISPLAY
 // ==========================================
 
 function updateSensorDashboard(data) {
@@ -585,9 +633,7 @@ function updateSensorDashboard(data) {
         Number.isFinite(Number(value))
     );
 
-    if (!hasSensorData || !data.lastUpdated) {
-        setText("sensorConnectionStatus", "Waiting for ESP32");
-
+    if (!hasSensorData) {
         setText("sensorWaterLevel", "-- cm");
         setText("sensorRain", "-- %");
         setText("sensorTemperature", "-- °C");
@@ -595,66 +641,14 @@ function updateSensorDashboard(data) {
         setText("sensorRisk", "WAITING");
         setText("sensorAlert", "NO DATA");
         setText("sensorLastUpdated", "--");
-
-        setText(
-            "sensorStatusMessage",
-            "Waiting for ESP32 simulation to send sensor readings."
-        );
-
         return;
     }
 
-    const updateDate = new Date(data.lastUpdated);
-
-    const validDate = Number.isFinite(updateDate.getTime());
-
-    const ageMilliseconds = validDate
-        ? Date.now() - updateDate.getTime()
-        : Infinity;
-
-    const isFresh =
-        validDate &&
-        ageMilliseconds >= -30000 &&
-        ageMilliseconds <= SENSOR_STALE_LIMIT;
-
-    // CONNECTION STATUS
-    if (!sensorApiOnline) {
-        setText("sensorConnectionStatus", "Disconnected");
-
-    } else if (isFresh) {
-        setText("sensorConnectionStatus", "Connected");
-
-    } else {
-        setText("sensorConnectionStatus", "Data Stale");
-    }
-
-    // STATUS MESSAGE
-    if (isFresh && sensorApiOnline) {
-        setText(
-            "sensorStatusMessage",
-            "Live sensor data received successfully from Wokwi ESP32."
-        );
-
-    } else if (sensorApiOnline) {
-        setText(
-            "sensorStatusMessage",
-            "Backend is reachable, but the latest sensor reading is old. Check Wokwi simulation."
-        );
-
-    } else {
-        setText(
-            "sensorStatusMessage",
-            "Unable to contact sensor server."
-        );
-    }
-
-    // SENSOR VALUES
     setText("sensorWaterLevel", `${formatNumber(data.waterLevel)} cm`);
     setText("sensorRain", `${formatNumber(data.rainIntensity, 0)} %`);
     setText("sensorTemperature", `${formatNumber(data.temperature)} °C`);
     setText("sensorHumidity", `${formatNumber(data.humidity)} %`);
 
-    // SENSOR RISK
     const risk = String(data.risk || "WAITING").toUpperCase();
 
     setText("sensorRisk", risk);
@@ -669,19 +663,21 @@ function updateSensorDashboard(data) {
         }
     }
 
-    // SENSOR ALERT
     setText("sensorAlert", data.alert || "NORMAL");
 
-    // LAST UPDATED TIME
+    const updateDate = new Date(data.lastUpdated);
+
     setText(
         "sensorLastUpdated",
-        validDate ? updateDate.toLocaleString("en-IN") : "--"
+        data.lastUpdated && Number.isFinite(updateDate.getTime())
+            ? updateDate.toLocaleString("en-IN")
+            : "--"
     );
 }
 
 
 // ==========================================
-// 10. FETCH SENSOR DATA FROM RENDER
+// 11. FETCH SENSOR DATA AND STATUS
 // ==========================================
 
 async function loadSensorData() {
@@ -689,42 +685,36 @@ async function loadSensorData() {
 
     sensorFetchInProgress = true;
 
-    const controller = new AbortController();
-
-    const timeout = setTimeout(() => {
-        controller.abort();
-    }, SENSOR_REQUEST_TIMEOUT);
-
     try {
-        const response = await fetch(SENSOR_API_URL, {
-            method: "GET",
-            cache: "no-store",
-            headers: {
-                "Accept": "application/json",
-                "Cache-Control": "no-cache"
-            },
-            signal: controller.signal
-        });
+        // Fetch sensor readings and backend status together
+        const [sensorResult, statusResult] = await Promise.all([
+            fetchJSON(SENSOR_API_URL),
+            fetchJSON(SENSOR_STATUS_URL)
+        ]);
 
-        if (!response.ok) {
-            throw new Error(`Sensor API error: ${response.status}`);
+        if (!sensorResult.data) {
+            throw new Error("Sensor readings are not available.");
         }
 
-        const result = await response.json();
-
-        if (!result.success || !result.data) {
-            throw new Error(
-                result.message || "Unable to retrieve sensor data."
-            );
-        }
-
-        // API IS REACHABLE
         sensorApiOnline = true;
+        latestSensorData = sensorResult.data;
 
-        // SAVE LATEST DATA
-        latestSensorData = result.data;
+        // Use backend as the source of truth for connection status
+        const backendStatus = statusResult.status || "WAITING";
 
-        // UPDATE DASHBOARD
+        if (statusResult.connected === true && backendStatus === "LIVE") {
+            updateSensorConnectionDisplay("LIVE");
+
+        } else if (backendStatus === "DATA STALE") {
+            updateSensorConnectionDisplay("DATA STALE");
+
+        } else if (backendStatus === "WAITING") {
+            updateSensorConnectionDisplay("WAITING");
+
+        } else {
+            updateSensorConnectionDisplay("DISCONNECTED");
+        }
+
         updateSensorDashboard(latestSensorData);
 
     } catch (error) {
@@ -732,35 +722,16 @@ async function loadSensorData() {
 
         sensorApiOnline = false;
 
-        setText("sensorConnectionStatus", "Disconnected");
-
-        setText(
-            "sensorStatusMessage",
-            error.name === "AbortError"
-                ? "Sensor server request timed out. Retrying automatically."
-                : "Unable to contact sensor server. Retrying automatically."
-        );
+        updateSensorConnectionDisplay("DISCONNECTED");
 
     } finally {
-        clearTimeout(timeout);
         sensorFetchInProgress = false;
     }
 }
 
 
 // ==========================================
-// 11. CHECK SENSOR DATA FRESHNESS
-// ==========================================
-
-function checkSensorFreshness() {
-    if (!latestSensorData) return;
-
-    updateSensorDashboard(latestSensorData);
-}
-
-
-// ==========================================
-// 12. AUTOMATIC SENSOR REFRESH
+// 12. AUTOMATIC SENSOR MONITORING
 // ==========================================
 
 function startSensorMonitoring() {
@@ -768,18 +739,45 @@ function startSensorMonitoring() {
         clearInterval(sensorRefreshTimer);
     }
 
-    // FIRST API REQUEST
+    if (freshnessTimer) {
+        clearInterval(freshnessTimer);
+    }
+
+    // Initial request
     loadSensorData();
 
-    // FETCH NEW DATA EVERY 5 SECONDS
+    // Refresh sensor data every 5 seconds
     sensorRefreshTimer = setInterval(() => {
         loadSensorData();
     }, SENSOR_REFRESH_INTERVAL);
 
-    // CHECK FRESHNESS EVERY 5 SECONDS
-    setInterval(() => {
-        checkSensorFreshness();
-    }, 5000);
+    // Recheck backend status every 5 seconds
+    freshnessTimer = setInterval(async () => {
+        try {
+            const status = await fetchJSON(SENSOR_STATUS_URL);
+
+            sensorApiOnline = true;
+
+            if (status.connected === true && status.status === "LIVE") {
+                updateSensorConnectionDisplay("LIVE");
+
+            } else if (status.status === "DATA STALE") {
+                updateSensorConnectionDisplay("DATA STALE");
+
+            } else if (status.status === "WAITING") {
+                updateSensorConnectionDisplay("WAITING");
+
+            } else {
+                updateSensorConnectionDisplay("DISCONNECTED");
+            }
+
+        } catch (error) {
+            console.error("Sensor Status Check Error:", error);
+
+            sensorApiOnline = false;
+            updateSensorConnectionDisplay("DISCONNECTED");
+        }
+    }, SENSOR_REFRESH_INTERVAL);
 }
 
 
@@ -817,7 +815,7 @@ function storeWeatherHistory(records) {
 
         showStatus(
             "historyStatus",
-            "Unable to save history. Browser storage may be full or unavailable."
+            "Unable to save history. Browser storage may be unavailable."
         );
 
         return false;
@@ -833,8 +831,7 @@ function saveWeatherHistory(data) {
         id: Date.now(),
         savedAt: new Date().toISOString(),
 
-        location:
-            `${data.location.city}, ${data.location.country}`,
+        location: `${data.location.city}, ${data.location.country}`,
 
         temperature: Number(data.current.temperature),
         humidity: Number(data.current.humidity),
@@ -857,17 +854,13 @@ function saveWeatherHistory(data) {
 
     if (storeWeatherHistory(limitedHistory)) {
         renderWeatherHistory();
-
-        showStatus(
-            "historyStatus",
-            "New weather record saved successfully."
-        );
+        showStatus("historyStatus", "New weather record saved successfully.");
     }
 }
 
 
 // ==========================================
-// 14. HISTORICAL RISK TREND CHART
+// 14. HISTORICAL RISK CHART
 // ==========================================
 
 function renderHistoryTrendChart() {
@@ -917,10 +910,7 @@ function renderHistoryTrendChart() {
                 fill: true,
                 tension: 0.35,
                 pointRadius: 4,
-                pointHoverRadius: 7,
-                pointBackgroundColor: "#167bc1",
-                pointBorderColor: "#ffffff",
-                pointBorderWidth: 2
+                pointHoverRadius: 7
             }]
         },
 
@@ -934,9 +924,7 @@ function renderHistoryTrendChart() {
             },
 
             plugins: {
-                legend: {
-                    display: true
-                },
+                legend: { display: true },
 
                 tooltip: {
                     callbacks: {
@@ -951,7 +939,6 @@ function renderHistoryTrendChart() {
                     beginAtZero: true,
                     min: 0,
                     max: 100,
-
                     title: {
                         display: true,
                         text: "Risk Score (0–100)"
@@ -971,7 +958,7 @@ function renderHistoryTrendChart() {
 
 
 // ==========================================
-// 15. RENDER HISTORY TABLE AND STATISTICS
+// 15. HISTORY TABLE AND STATISTICS
 // ==========================================
 
 function renderWeatherHistory() {
@@ -1084,10 +1071,7 @@ function exportWeatherHistory() {
     const history = getWeatherHistory();
 
     if (history.length === 0) {
-        showStatus(
-            "historyStatus",
-            "No history records available to download."
-        );
+        showStatus("historyStatus", "No history records available to download.");
         return;
     }
 
@@ -1125,6 +1109,15 @@ function exportWeatherHistory() {
         ]);
     });
 
+    downloadCSV(
+        rows,
+        `AquaShield_History_${new Date().toISOString().slice(0, 10)}.csv`
+    );
+
+    showStatus("historyStatus", "Historical weather CSV downloaded successfully.");
+}
+
+function downloadCSV(rows, filename) {
     const csv = rows.map(row =>
         row.map(value =>
             `"${String(value ?? "").replace(/"/g, '""')}"`
@@ -1139,19 +1132,13 @@ function exportWeatherHistory() {
     const link = document.createElement("a");
 
     link.href = url;
-    link.download =
-        `AquaShield_History_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = filename;
 
     document.body.appendChild(link);
     link.click();
     link.remove();
 
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-    showStatus(
-        "historyStatus",
-        "Historical weather CSV downloaded successfully."
-    );
 }
 
 
@@ -1175,7 +1162,6 @@ function clearWeatherHistory() {
 
     try {
         localStorage.removeItem(HISTORY_STORAGE_KEY);
-
         renderWeatherHistory();
 
         showStatus(
@@ -1210,15 +1196,12 @@ function getRiskExplanation(score) {
 
 
 // ==========================================
-// 19. GENERATE PROFESSIONAL REPORT
+// 19. GENERATE REPORT
 // ==========================================
 
 function generateReport() {
     if (!currentWeatherData) {
-        showStatus(
-            "reportStatus",
-            "Please search a city or load GPS weather first."
-        );
+        showStatus("reportStatus", "Please search a city or load GPS weather first.");
         return;
     }
 
@@ -1238,8 +1221,7 @@ function generateReport() {
         reportID,
         generatedAt: now.toLocaleString("en-IN"),
 
-        location:
-            `${data.location.city}, ${data.location.country}`,
+        location: `${data.location.city}, ${data.location.country}`,
 
         dataSource: data.source || "Open-Meteo",
         temperature: data.current.temperature,
@@ -1308,22 +1290,16 @@ function generateReport() {
     }
 
     const downloadButton = $("downloadReportBtn");
-
-    if (downloadButton) {
-        downloadButton.disabled = false;
-    }
+    if (downloadButton) downloadButton.disabled = false;
 
     setText("totalReports", String(totalReports));
 
-    showStatus(
-        "reportStatus",
-        "Professional report generated successfully."
-    );
+    showStatus("reportStatus", "Professional report generated successfully.");
 }
 
 
 // ==========================================
-// 20. DOWNLOAD PROFESSIONAL CSV REPORT
+// 20. DOWNLOAD REPORT
 // ==========================================
 
 function downloadReport() {
@@ -1356,32 +1332,9 @@ function downloadReport() {
         ["Disclaimer", report.disclaimer]
     ];
 
-    const csv = rows.map(row =>
-        row.map(value =>
-            `"${String(value ?? "").replace(/"/g, '""')}"`
-        ).join(",")
-    ).join("\r\n");
+    downloadCSV(rows, `${report.reportID}.csv`);
 
-    const blob = new Blob(["\uFEFF" + csv], {
-        type: "text/csv;charset=utf-8;"
-    });
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = `${report.reportID}.csv`;
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-    showStatus(
-        "reportStatus",
-        "Professional CSV report downloaded successfully."
-    );
+    showStatus("reportStatus", "Professional CSV report downloaded successfully.");
 }
 
 
@@ -1392,15 +1345,11 @@ function downloadReport() {
 function toggleDarkMode() {
     document.body.classList.toggle("dark-mode");
 
-    const isDark =
-        document.body.classList.contains("dark-mode");
-
+    const isDark = document.body.classList.contains("dark-mode");
     const button = $("themeToggle");
 
     if (button) {
-        button.textContent = isDark
-            ? "☀️ Light Mode"
-            : "🌙 Dark Mode";
+        button.textContent = isDark ? "☀️ Light Mode" : "🌙 Dark Mode";
     }
 }
 
@@ -1418,16 +1367,11 @@ async function checkBackend() {
         }
 
         const data = await response.json();
-
         console.log("AquaShield Backend:", data.message);
 
     } catch (error) {
         console.error("Backend Error:", error.message);
-
-        showStatus(
-            "weatherStatus",
-            "Backend connection failed. Please start the server."
-        );
+        showStatus("weatherStatus", "Backend connection failed. Please check the server.");
     }
 }
 
