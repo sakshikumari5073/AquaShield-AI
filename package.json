@@ -2,11 +2,11 @@
 {
   "name": "aquashield-ai",
   "version": "1.0.0",
-  "description": "Software-based Flood Monitoring and Early Warning Platform",
+  "description": "AquaShield AI - Smart Flood Monitoring and Early Warning System",
   "main": "backend/server.js",
   "scripts": {
-    "start": "node --dns-result-order=ipv4first backend/server.js",
-    "dev": "nodemon --dns-result-order=ipv4first backend/server.js"
+    "start": "node backend/server.js",
+    "dev": "node --watch backend/server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
